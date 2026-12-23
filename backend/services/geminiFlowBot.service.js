@@ -19,7 +19,13 @@ function withTimeout(promise, ms = GEMINI_TIMEOUT_MS) {
   ]);
 }
 
+const TTS_MODEL = process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-lite-tts";
+const TTS_ALLOWED_VOICES = new Set(["Kore", "Puck", "Aoede", "Charon", "Fenrir"]);
+const ttsCache = new Map();
+const MAX_TTS_CACHE = 25;
+
 let cachedClient = null;
+let cachedBetaClient = null;
 let cachedKey = null;
 
 function getGeminiClient() {
@@ -27,9 +33,18 @@ function getGeminiClient() {
   if (!apiKey) return null;
   if (!cachedClient || cachedKey !== apiKey) {
     cachedClient = new GoogleGenAI({ apiKey });
+    cachedBetaClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: { apiVersion: "v1beta" },
+    });
     cachedKey = apiKey;
   }
   return cachedClient;
+}
+
+function getBetaGeminiClient() {
+  getGeminiClient();
+  return cachedBetaClient;
 }
 
 export function isGeminiConfigured() {
@@ -699,5 +714,64 @@ export async function generateExecutiveBriefing({ summaryData, scope = "admin" }
   } catch (err) {
     console.warn("Gemini briefing fallback:", err?.message || "request failed");
     return fallback;
+  }
+}
+
+/**
+ * Feature 1 (FlowBot 3.0): Expressive Human-Like Gemini 3.8 Flash-Lite TTS
+ * Returns base64 WAV audio so FlowBot speaks with real human intonation & drives live lip-sync.
+ */
+export async function synthesizeFlowBotSpeech({
+  text,
+  language = "en",
+  voice = "Kore",
+}) {
+  const client = getBetaGeminiClient();
+  if (!client) return null;
+
+  const cleaned = sanitizeText(String(text || "").replace(/\*\*/g, ""), 420);
+  if (!cleaned) return null;
+
+  const safeVoice = TTS_ALLOWED_VOICES.has(voice) ? voice : "Kore";
+  const langCode = language === "hi" ? "hi-IN" : "en-IN";
+  const cacheKey = `${safeVoice}|${langCode}|${cleaned}`;
+
+  if (ttsCache.has(cacheKey)) {
+    return ttsCache.get(cacheKey);
+  }
+
+  try {
+    const interaction = await withTimeout(
+      client.interactions.create({
+        model: TTS_MODEL,
+        input: cleaned,
+        store: false,
+        response_modalities: ["audio"],
+        generation_config: {
+          speech_config: [{ voice: safeVoice, language: langCode }],
+        },
+      }),
+      12000
+    );
+
+    const audio = interaction?.output_audio;
+    if (!audio?.data) return null;
+
+    const result = {
+      usedGemini: true,
+      voice: safeVoice,
+      mimeType: audio.mime_type || "audio/wav",
+      audioBase64: audio.data,
+    };
+
+    if (ttsCache.size >= MAX_TTS_CACHE) {
+      const firstKey = ttsCache.keys().next().value;
+      ttsCache.delete(firstKey);
+    }
+    ttsCache.set(cacheKey, result);
+    return result;
+  } catch (err) {
+    console.warn("Gemini TTS fallback:", err?.message || "speech generation failed");
+    return null;
   }
 }

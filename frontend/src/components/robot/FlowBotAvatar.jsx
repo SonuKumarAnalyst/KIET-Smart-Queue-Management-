@@ -16,6 +16,7 @@ export default function FlowBotAvatar({
   mood = "idle",
   size = "md",
   trackCursor = true,
+  audioLevel = 0,
   className = "",
 }) {
   const wrapRef = useRef(null);
@@ -83,27 +84,37 @@ export default function FlowBotAvatar({
   const isHappy = mood === "happy";
   const isGreeting = mood === "greeting";
   const isEmpathetic = mood === "empathetic";
+  const safeLevel = Math.min(1, Math.max(0, Number(audioLevel) || 0));
+  const isSpeaking = mood === "speaking" || safeLevel > 0.04;
 
   const eyeColor = isEmpathetic
     ? "#FBBF24"
-    : isListening
+    : isListening || isSpeaking
     ? "#FF8A4C"
     : isHappy
     ? "#34D399"
     : "#38BDF8";
 
+  // 5-bar real-time lip-sync equalizer bar heights
+  const barMultipliers = [0.55, 0.85, 1.0, 0.85, 0.55];
+  const barXs = [32.5, 36.2, 40, 43.8, 47.5];
+
   return (
     <Motion.div
       ref={wrapRef}
       animate={
-        isThinking
-          ? { y: [0, -2, 0] }
+        isListening
+          ? { y: [0, -2, 0], rotate: -4 }
+          : isSpeaking
+          ? { y: [0, -2 - safeLevel * 2.5, 0], rotate: 0 }
+          : isThinking
+          ? { y: [0, -2, 0], rotate: 0 }
           : isHappy || isGreeting
-          ? { y: [0, -4, 0] }
-          : { y: [0, -3, 0] }
+          ? { y: [0, -4, 0], rotate: 0 }
+          : { y: [0, -3, 0], rotate: 0 }
       }
       transition={{
-        duration: isThinking ? 1.1 : 3.2,
+        duration: isSpeaking ? 0.28 : isThinking ? 1.1 : 3.2,
         repeat: Infinity,
         ease: "easeInOut",
       }}
@@ -111,6 +122,16 @@ export default function FlowBotAvatar({
       className={`relative inline-flex items-center justify-center select-none shrink-0 ${className}`}
       aria-hidden="true"
     >
+      {/* Audio-reactive speaking glow ring */}
+      {isSpeaking && (
+        <span
+          className="absolute inset-0 rounded-full border-2 border-[#F36621]/70 pointer-events-none transition-transform duration-75"
+          style={{
+            transform: `scale(${(1.06 + safeLevel * 0.36).toFixed(2)})`,
+            opacity: 0.35 + safeLevel * 0.55,
+          }}
+        />
+      )}
       {/* Listening audio pulse rings */}
       {isListening && (
         <>
@@ -254,8 +275,25 @@ export default function FlowBotAvatar({
           )}
         </g>
 
-        {/* Subtle mouth smile / status bar */}
-        {isEmpathetic ? (
+        {/* Subtle mouth smile / real-time audio-reactive lip-sync equalizer */}
+        {isSpeaking ? (
+          <g>
+            {barXs.map((bx, i) => {
+              const h = Math.max(1.8, (1.8 + safeLevel * 5.2) * barMultipliers[i]);
+              return (
+                <rect
+                  key={bx}
+                  x={bx - 1.1}
+                  y={43.5 - h / 2}
+                  width="2.2"
+                  height={h}
+                  rx="1.1"
+                  fill="#FF8A4C"
+                />
+              );
+            })}
+          </g>
+        ) : isEmpathetic ? (
           <path d="M36 44H44" stroke="#FBBF24" strokeWidth="2" strokeLinecap="round" />
         ) : (
           <path

@@ -32,6 +32,47 @@ export function detectFlowBotIntent(rawText, pathname = "/") {
     return { type: "xray" };
   }
 
+  // 3b. Voice QR Verification ("verify CF-2026-900001")
+  const verifyMatch = text.match(/\b(CF-[A-Z0-9-]+)\b/i);
+  if (verifyMatch && /\b(verify|slip|certificate|qr|check|authenticate)\b/.test(lower)) {
+    const refId = verifyMatch[1].toUpperCase();
+    return {
+      type: "route",
+      route: `/verify/${encodeURIComponent(refId)}`,
+      label: `Official QR Verification Slip for ${refId}`,
+    };
+  }
+
+  // 3c. Voice Live TV Display Board
+  if (/\b(tv board|live display|waiting hall|display board|kiosk)\b/.test(lower)) {
+    return {
+      type: "route",
+      route: "/display",
+      label: "Live Campus Waiting-Hall TV Board",
+    };
+  }
+
+  // 3d. Voice Interactive Campus Map & Least Crowded Office
+  if (
+    /\b(campus map|crowd map|least crowded|quietest|shortest queue|where is)\b/.test(
+      lower
+    )
+  ) {
+    if (pathname.startsWith("/student")) {
+      return {
+        type: "navigate",
+        event: "campusflow-navigate",
+        tab: "map",
+        label: "Interactive KIET Live Campus Map",
+      };
+    }
+    return {
+      type: "route",
+      route: "/campus-map",
+      label: "Interactive KIET Live Campus Map",
+    };
+  }
+
   // 4. Direct Workspace Navigation (role-aware)
   const role = pathname.startsWith("/staff")
     ? "staff"

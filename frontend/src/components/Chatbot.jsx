@@ -38,22 +38,40 @@ import {
   detectFlowBotIntent,
   buildDraftSubject,
 } from "../lib/flowbotIntents";
+import {
+  speakWithFlowBotVoice,
+  stopFlowBotSpeech,
+} from "../lib/flowbotAudio";
 
 const TIPS_MUTED_KEY = "flowbot_tips_muted";
 
-const INITIAL_MESSAGE = {
-  text: "Hi! I'm **KIET FlowBot**, your AI CampusFlow Co-Pilot. Ask me anything, say *\"I need a bonafide certificate\"* and I'll pre-fill your request automatically, or launch **Tour**, **Voice**, **X-Ray**, or **Auto-Demo** (`Ctrl+Shift+D`)!",
-  sender: "bot",
-  options: [
-    { label: "I need a Bonafide Certificate", value: "I need a bonafide certificate" },
-    { label: "Campus Services", value: "list services" },
-    { label: "My Requests", value: "what is the status of my support request" },
-    { label: "My Queue Ticket", value: "my ticket status" },
-  ],
-  sources: [],
-  actions: [],
-  escalated: false,
-};
+function getUserFirstName() {
+  try {
+    const u = JSON.parse(localStorage.getItem("user") || "{}");
+    return u?.fullName ? u.fullName.split(" ")[0] : "";
+  } catch {
+    return "";
+  }
+}
+
+function createInitialMessage() {
+  const name = getUserFirstName();
+  return {
+    text: `${name ? `Hey **${name}**!` : "Hi!"} I'm **KIET FlowBot**, your live AI campus companion. Talk to me in **Live Voice Mode**, ask *"Which office is least crowded?"*, say *"I need a bonafide certificate"*, or verify any slip like *"Verify CF-2026-900001"*!`,
+    sender: "bot",
+    options: [
+      { label: "Quietest Office (Campus Map)", value: "Which office is least crowded right now?" },
+      { label: "I need a Bonafide Certificate", value: "I need a bonafide certificate" },
+      { label: "My Requests", value: "what is the status of my support request" },
+      { label: "Open Live TV Board", value: "Open live TV display" },
+    ],
+    sources: [],
+    actions: [],
+    escalated: false,
+  };
+}
+
+const INITIAL_MESSAGE = createInitialMessage();
 
 function getSessionFingerprint() {
   try {
@@ -163,26 +181,6 @@ function renderFormattedText(text) {
   });
 }
 
-function speakText(text, language = "en") {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-  try {
-    window.speechSynthesis.cancel();
-    const cleaned = String(text || "")
-      .replace(/\*\*/g, "")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 420);
-    if (!cleaned) return;
-    const utterance = new SpeechSynthesisUtterance(cleaned);
-    utterance.lang = language === "hi" ? "hi-IN" : "en-IN";
-    utterance.rate = 1.02;
-    utterance.pitch = 1.02;
-    window.speechSynthesis.speak(utterance);
-  } catch {
-    // Ignore browser speech synthesis errors
-  }
-}
-
 class ChatbotErrorBoundary extends Component {
   constructor(props) {
     super(props);
@@ -248,9 +246,12 @@ const ChatbotInner = () => {
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [language, setLanguage] = useState("en");
   const [listening, setListening] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [audioLevel, setAudioLevel] = useState(0);
   const [tipsMuted, setTipsMuted] = useState(getInitialTipsMuted);
   const [bubbleVisible, setBubbleVisible] = useState(false);
   const [dismissedPath, setDismissedPath] = useState("");
+  const draggedRef = useRef(false);
 
   const messagesEndRef = useRef(null);
   const recognitionRef = useRef(null);
@@ -288,17 +289,37 @@ const ChatbotInner = () => {
     },
   });
 
+  const speakInChat = useCallback(
+    (text) => {
+      if (!voiceEnabled || !text) return;
+      speakWithFlowBotVoice({
+        text,
+        language,
+        voice: "Kore",
+        onStart: () => setSpeaking(true),
+        onLevel: (lvl) => setAudioLevel(lvl),
+        onEnd: () => {
+          setSpeaking(false);
+          setAudioLevel(0);
+        },
+      });
+    },
+    [voiceEnabled, language]
+  );
+
   // Derive live FlowBot mood
   const latestMessage = messages[messages.length - 1];
-  const botMood = listening
-    ? "listening"
-    : loading
-      ? "thinking"
-      : latestMessage?.sender === "bot" && latestMessage.escalated
-        ? "empathetic"
-        : latestMessage?.sender === "bot" && messages.length > 1
-          ? "happy"
-          : "greeting";
+  const botMood = speaking
+    ? "speaking"
+    : listening
+      ? "listening"
+      : loading
+        ? "thinking"
+        : latestMessage?.sender === "bot" && latestMessage.escalated
+          ? "empathetic"
+          : latestMessage?.sender === "bot" && messages.length > 1
+            ? "happy"
+            : "greeting";
 
   const showHelperBubble =
     !isOpen &&
@@ -427,7 +448,7 @@ const ChatbotInner = () => {
     const current = getSessionFingerprint();
     if (current !== sessionFingerprintRef.current) {
       sessionFingerprintRef.current = current;
-      setMessages([INITIAL_MESSAGE]);
+      setMessages([createInitialMessage()]);
     }
   }, []);
 
@@ -550,9 +571,9 @@ const ChatbotInner = () => {
 
   const handleCloseChat = () => {
     stopListening();
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
+    stopFlowBotSpeech();
+    setSpeaking(false);
+    setAudioLevel(0);
     setIsOpen(false);
   };
 
@@ -574,8 +595,10 @@ const ChatbotInner = () => {
   const handleToggleVoice = () => {
     setVoiceEnabled((prev) => {
       const next = !prev;
-      if (!next && typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
+      if (!next) {
+        stopFlowBotSpeech();
+        setSpeaking(false);
+        setAudioLevel(0);
       }
       return next;
     });
@@ -663,6 +686,23 @@ const ChatbotInner = () => {
           window.setTimeout(() => launchXRay(), 350);
           return;
         }
+        if (intent.type === "route") {
+          navigate(intent.route);
+          const reply = `Opening **${intent.label}** for you!`;
+          setMessages((prev) => [
+            ...prev,
+            {
+              text: reply,
+              sender: "bot",
+              sources: [],
+              options: [],
+              actions: [],
+              escalated: false,
+            },
+          ]);
+          speakInChat(reply);
+          return;
+        }
         if (intent.type === "navigate") {
           navigateToTab(location.pathname, intent.tab, intent.event);
           const reply = `Switched you to **${intent.label}**!`;
@@ -677,7 +717,7 @@ const ChatbotInner = () => {
               escalated: false,
             },
           ]);
-          if (voiceEnabled) speakText(reply, language);
+          speakInChat(reply);
           return;
         }
         if (intent.type === "prefill_request") {
@@ -697,7 +737,7 @@ const ChatbotInner = () => {
                 escalated: false,
               },
             ]);
-            if (voiceEnabled) speakText(result.reply, language);
+            speakInChat(result.reply);
           } finally {
             setLoading(false);
           }
@@ -741,9 +781,7 @@ const ChatbotInner = () => {
           },
         ]);
 
-        if (voiceEnabled) {
-          speakText(replyText, language);
-        }
+        speakInChat(replyText);
       } catch (error) {
         const status = error?.response?.status;
         const serverMsg =
@@ -803,10 +841,11 @@ const ChatbotInner = () => {
       location.pathname,
       launchTour,
       launchXRay,
+      navigate,
       navigateToTab,
       runAgenticPrefill,
+      speakInChat,
       syncSessionIsolation,
-      voiceEnabled,
     ]
   );
 
@@ -834,6 +873,13 @@ const ChatbotInner = () => {
           return {
             closeOverlay: true,
             reply: "X-Ray Inspector activated. Click any element on screen to inspect it.",
+          };
+        }
+        if (intent.type === "route") {
+          navigate(intent.route);
+          return {
+            closeOverlay: true,
+            reply: `Opening ${intent.label} for you.`,
           };
         }
         if (intent.type === "navigate") {
@@ -869,7 +915,7 @@ const ChatbotInner = () => {
           : "I couldn't find an answer for that right now.";
       return { closeOverlay: false, reply: answer.replace(/\*\*/g, "") };
     },
-    [language, location.pathname, launchTour, launchXRay, navigateToTab, runAgenticPrefill]
+    [language, location.pathname, launchTour, launchXRay, navigate, navigateToTab, runAgenticPrefill]
   );
 
   const handleToggleMic = () => {
@@ -1061,10 +1107,21 @@ const ChatbotInner = () => {
           )}
         </AnimatePresence>
 
-        {/* FLOATING KIET FLOWBOT LAUNCHER */}
+        {/* DRAGGABLE FLOATING KIET FLOWBOT COMPANION LAUNCHER */}
         <AnimatePresence>
           {!isOpen && !anyOverlayOpen && (
             <Motion.button
+              drag
+              dragMomentum={false}
+              dragElastic={0.12}
+              onDragStart={() => {
+                draggedRef.current = true;
+              }}
+              onDragEnd={() => {
+                window.setTimeout(() => {
+                  draggedRef.current = false;
+                }, 120);
+              }}
               initial={{ opacity: 0, scale: 0.88 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.88 }}
@@ -1072,10 +1129,18 @@ const ChatbotInner = () => {
               whileTap={{ scale: 0.96 }}
               transition={{ duration: 0.2, ease: EASE_STANDARD }}
               type="button"
-              onClick={handleOpenToggle}
-              aria-label="Open KIET FlowBot Assistant"
+              onClick={() => {
+                if (draggedRef.current) return;
+                handleOpenToggle();
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                launchVoiceCoPilot();
+              }}
+              title="Click to chat · Double-click for Live Voice Companion · Drag to move"
+              aria-label="Open KIET FlowBot Live Companion"
               aria-expanded={isOpen}
-              className="group relative flex items-center gap-2 pl-2 pr-3.5 py-1.5 rounded-full bg-[#02324D] text-white border border-white/15 shadow-[0_12px_28px_rgba(2,50,77,0.34)] hover:bg-[#063E5E] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F36621]"
+              className="group relative flex items-center gap-2 pl-2 pr-3.5 py-1.5 rounded-full bg-[#02324D] text-white border border-white/15 shadow-[0_12px_28px_rgba(2,50,77,0.34)] hover:bg-[#063E5E] transition-colors cursor-grab active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F36621]"
             >
               <span
                 className="relative flex items-center justify-center w-11 h-11 rounded-full bg-white/10 ring-1 ring-white/15"
@@ -1113,7 +1178,12 @@ const ChatbotInner = () => {
               <div className="bg-[#02324D] px-3.5 py-3 text-white flex items-center justify-between border-b border-white/10">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="w-11 h-11 rounded-2xl bg-white/10 ring-1 ring-white/15 flex items-center justify-center shrink-0">
-                    <FlowBotAvatar mood={botMood} size="sm" trackCursor={true} />
+                    <FlowBotAvatar
+                      mood={botMood}
+                      size="sm"
+                      trackCursor={true}
+                      audioLevel={audioLevel}
+                    />
                   </div>
                   <div className="min-w-0">
                     <h3 className="font-display font-bold text-sm leading-tight flex items-center gap-1.5 truncate">

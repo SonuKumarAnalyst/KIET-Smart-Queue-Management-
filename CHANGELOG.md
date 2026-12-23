@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### KIET FlowBot 3.0 — Living AI Voice Companion (Gemini 3.8 HD TTS, Lip-Sync & Hands-Free Mode) (2026-12-24)
+
+#### Added
+- **Expressive Human-Like Gemini 3.8 Flash-Lite TTS (`POST /api/chatbot/speak`, `backend/services/geminiFlowBot.service.js`)**: Generates natural WAV speech via `@google/genai` (`v1beta`, `gemini-3.8-flash-lite-tts`) with 4 selectable voice personas (`Kore`, `Puck`, `Aoede`, `Charon`), in-memory LRU caching, and automatic browser SpeechSynthesis fallback.
+- **Real-Time Audio-Reactive Lip-Sync Engine (`frontend/src/lib/flowbotAudio.js`, `FlowBotAvatar.jsx`)**: Decodes Gemini WAV audio through Web Audio `AnalyserNode` to drive a 60fps 5-bar LED mouth equalizer, pulsing speaking halo, and 9-bar voice visualizer in sync with every syllable.
+- **Hands-Free Continuous Live Companion Mode & Instant Barge-In (`FlowBotVoiceOverlay.jsx`)**: Auto-listens after each spoken reply for effortless back-and-forth voice conversation; tapping FlowBot or saying *"Stop"* interrupts playback immediately.
+- **Smart Voice Navigation Actions & Draggable Personal Companion (`flowbotIntents.js`, `Chatbot.jsx`)**: Voice commands now open the **KIET Live Campus Map** (*"Which office is least crowded?"*), **Official QR Verification Slip** (*"Verify CF-2026-900001"*), and **Live TV Display Board**; floating FlowBot launcher is draggable anywhere on screen, double-clicks straight into Live Voice Mode, and greets logged-in users by first name.
+
 ### CampusFlow Standout Infrastructure — Live Campus Map, QR Verification Portal & SLA Engine (2026-12-24)
 
 #### Added

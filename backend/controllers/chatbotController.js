@@ -14,6 +14,7 @@ import {
   clearGeminiSession,
   draftServiceRequestWithGemini,
   isGeminiConfigured,
+  synthesizeFlowBotSpeech,
 } from "../services/geminiFlowBot.service.js";
 
 const CHATBOT_BASE_URL = process.env.CHATBOT_URL || "http://localhost:8005";
@@ -524,5 +525,42 @@ export const draftFlowBotRequest = async (req, res) => {
   } catch (error) {
     console.error("FlowBot Draft Error:", error.message);
     return res.status(500).json({ message: "Failed to draft service request" });
+  }
+};
+
+/**
+ * POST /api/chatbot/speak
+ * Synthesizes expressive human-like speech via Gemini 3.8 Flash-Lite TTS.
+ * Returns { usedGemini: true, audioBase64, mimeType, voice } or { usedGemini: false } for browser fallback.
+ */
+export const speakFlowBotText = async (req, res) => {
+  try {
+    const cleanText = sanitizeText(req.body?.text || "", 420);
+    if (!cleanText) {
+      return res.status(400).json({ message: "Text is required" });
+    }
+
+    const identity = await resolveVerifiedIdentity(req);
+    if (!checkRateLimit(identity.sessionKey)) {
+      return res.status(429).json({ usedGemini: false, message: "Too many voice requests" });
+    }
+
+    const language = req.body?.language === "hi" ? "hi" : "en";
+    const voice = typeof req.body?.voice === "string" ? req.body.voice : "Kore";
+
+    const audio = await synthesizeFlowBotSpeech({
+      text: cleanText,
+      language,
+      voice,
+    });
+
+    if (!audio) {
+      return res.json({ usedGemini: false });
+    }
+
+    return res.json(audio);
+  } catch (error) {
+    console.error("FlowBot Speak Error:", error.message);
+    return res.json({ usedGemini: false });
   }
 };

@@ -1,15 +1,36 @@
 import { useEffect, useState, useRef, useCallback } from "react";
 import { AnimatePresence, motion as Motion } from "framer-motion";
-import { Mic, MicOff, X, Send, Sparkles, Volume2, VolumeX } from "lucide-react";
+import {
+  Mic,
+  MicOff,
+  X,
+  Send,
+  Sparkles,
+  Volume2,
+  VolumeX,
+  Radio,
+  Square,
+} from "lucide-react";
 import FlowBotAvatar from "./FlowBotAvatar";
 import { EASE_STANDARD } from "../../lib/motion";
+import {
+  speakWithFlowBotVoice,
+  stopFlowBotSpeech,
+} from "../../lib/flowbotAudio";
 
 const VOICE_SUGGESTIONS = [
-  "Walk me through this page",
-  "Start auto showcase",
+  "Which office is least crowded right now?",
   "I need a bonafide certificate",
-  "Open campus services",
+  "Verify CF-2026-900001",
+  "Open live TV display",
   "What is the status of my support request?",
+];
+
+const VOICE_PROFILES = [
+  { id: "Kore", label: "Kore · Warm" },
+  { id: "Puck", label: "Puck · Bright" },
+  { id: "Aoede", label: "Aoede · Calm" },
+  { id: "Charon", label: "Charon · Deep" },
 ];
 
 function getSpeechCtor() {
@@ -17,9 +38,19 @@ function getSpeechCtor() {
   return window.SpeechRecognition || window.webkitSpeechRecognition || null;
 }
 
+function getStoredFirstName() {
+  try {
+    const u = JSON.parse(localStorage.getItem("user") || "{}");
+    return u?.fullName ? u.fullName.split(" ")[0] : "";
+  } catch {
+    return "";
+  }
+}
+
 /**
- * KIET FlowBot — Full Voice Co-Pilot Overlay
- * Hands-free voice & command experience with animated soundwave rings.
+ * KIET FlowBot 3.0 — Living Hands-Free Voice Companion Overlay
+ * Features expressive Gemini 3.8 Flash-Lite TTS, Web Audio real-time lip-sync,
+ * continuous hands-free conversation loop, and instant barge-in interruption.
  */
 export default function FlowBotVoiceOverlay({
   active,
@@ -30,15 +61,35 @@ export default function FlowBotVoiceOverlay({
   language = "en",
   onToggleLanguage,
 }) {
+  const firstName = getStoredFirstName();
   const [listening, setListening] = useState(false);
   const [processing, setProcessing] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [handsFree, setHandsFree] = useState(true);
+  const [selectedVoice, setSelectedVoice] = useState("Kore");
+  const [usedGeminiVoice, setUsedGeminiVoice] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [reply, setReply] = useState(
-    "I'm listening! Ask me to navigate anywhere, fill a campus service request for you, or start a live walkthrough."
+    firstName
+      ? `Hey ${firstName}! I'm KIET FlowBot, your live campus companion. Talk to me naturally—I can check queues, open the Campus Map, verify QR slips, or draft requests for you.`
+      : "Hi! I'm KIET FlowBot, your live campus companion. Talk to me naturally—I can check queues, open the Campus Map, verify QR slips, or draft requests for you."
   );
   const [manualText, setManualText] = useState("");
+
   const recognitionRef = useRef(null);
+  const handsFreeRef = useRef(handsFree);
+  const activeRef = useRef(active);
+  const startMicRef = useRef(null);
   const speechSupported = Boolean(getSpeechCtor());
+
+  useEffect(() => {
+    handsFreeRef.current = handsFree;
+  }, [handsFree]);
+
+  useEffect(() => {
+    activeRef.current = active;
+  }, [active]);
 
   const stopMic = useCallback(() => {
     try {
@@ -50,66 +101,100 @@ export default function FlowBotVoiceOverlay({
     setListening(false);
   }, []);
 
+  const stopAll = useCallback(() => {
+    stopMic();
+    stopFlowBotSpeech();
+    setSpeaking(false);
+    setAudioLevel(0);
+  }, [stopMic]);
+
   const speakReply = useCallback(
-    (text) => {
-      if (!voiceEnabled || typeof window === "undefined" || !("speechSynthesis" in window)) {
+    async (text, shouldAutoListenAfter = true) => {
+      if (!voiceEnabled || !text) {
+        if (shouldAutoListenAfter && handsFreeRef.current && activeRef.current && speechSupported) {
+          window.setTimeout(() => startMicRef.current?.(), 350);
+        }
         return;
       }
-      try {
-        window.speechSynthesis.cancel();
-        const cleaned = String(text || "")
-          .replace(/\*\*/g, "")
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, 380);
-        if (!cleaned) return;
-        const u = new SpeechSynthesisUtterance(cleaned);
-        u.lang = language === "hi" ? "hi-IN" : "en-IN";
-        u.rate = 1.02;
-        u.pitch = 1.02;
-        window.speechSynthesis.speak(u);
-      } catch {
-        // Ignore browser speech errors
+
+      const res = await speakWithFlowBotVoice({
+        text,
+        language,
+        voice: selectedVoice,
+        onStart: () => setSpeaking(true),
+        onLevel: (lvl) => setAudioLevel(lvl),
+        onEnd: () => {
+          setSpeaking(false);
+          setAudioLevel(0);
+        },
+      });
+      setUsedGeminiVoice(Boolean(res?.usedGemini));
+
+      // Continuous Live Companion loop: automatically listen for the next turn!
+      if (
+        shouldAutoListenAfter &&
+        handsFreeRef.current &&
+        activeRef.current &&
+        speechSupported
+      ) {
+        window.setTimeout(() => {
+          if (activeRef.current && handsFreeRef.current) {
+            startMicRef.current?.();
+          }
+        }, 420);
       }
     },
-    [voiceEnabled, language]
+    [voiceEnabled, language, selectedVoice, speechSupported]
   );
 
   const executePhrase = useCallback(
     async (phrase) => {
       const cleaned = String(phrase || "").trim();
       if (!cleaned || processing) return;
-      stopMic();
+
+      // Barge-in / Stop command
+      if (/^(stop|quiet|be quiet|shut up|pause|chup)$/i.test(cleaned)) {
+        stopAll();
+        setReply("Okay, paused! Tap the mic whenever you want to continue.");
+        return;
+      }
+
+      stopAll();
       setTranscript(cleaned);
       setProcessing(true);
       try {
         const result = await onCommand?.(cleaned);
         if (result?.closeOverlay) {
-          if (result.reply) speakReply(result.reply);
           onClose?.();
+          if (result.reply) {
+            speakReply(result.reply, false);
+          }
           return;
         }
         const replyText =
           result?.reply ||
           "Done! Let me know what you'd like to do next on KIET CampusFlow.";
         setReply(replyText);
-        speakReply(replyText);
+        setProcessing(false);
+        await speakReply(replyText, true);
       } catch {
         const errText =
-          "I couldn't reach the assistant right now, but you can still ask me to navigate or start a guided tour!";
+          "I couldn't reach the assistant right now, but you can still ask me to open Campus Map, Live Display, or a Guided Tour!";
         setReply(errText);
-        speakReply(errText);
+        setProcessing(false);
+        await speakReply(errText, false);
       } finally {
         setProcessing(false);
       }
     },
-    [onCommand, onClose, processing, speakReply, stopMic]
+    [onCommand, onClose, processing, speakReply, stopAll]
   );
 
   const startMic = useCallback(() => {
     const Ctor = getSpeechCtor();
     if (!Ctor || processing) return;
-    stopMic();
+    // Instant barge-in: stop FlowBot voice before opening mic
+    stopAll();
     try {
       const rec = new Ctor();
       rec.lang = language === "hi" ? "hi-IN" : "en-IN";
@@ -147,28 +232,35 @@ export default function FlowBotVoiceOverlay({
     } catch {
       setListening(false);
     }
-  }, [executePhrase, language, processing, stopMic]);
+  }, [executePhrase, language, processing, stopAll]);
+
+  useEffect(() => {
+    startMicRef.current = startMic;
+  }, [startMic]);
 
   // Escape key & cleanup
   useEffect(() => {
     if (!active) return undefined;
     const onKey = (e) => {
       if (e.key === "Escape") {
-        stopMic();
+        stopAll();
         onClose?.();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("keydown", onKey);
-      stopMic();
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
+      stopAll();
     };
-  }, [active, onClose, stopMic]);
+  }, [active, onClose, stopAll]);
 
-  const mood = listening ? "listening" : processing ? "thinking" : "happy";
+  const mood = speaking
+    ? "speaking"
+    : listening
+      ? "listening"
+      : processing
+        ? "thinking"
+        : "happy";
 
   return (
     <AnimatePresence>
@@ -178,25 +270,43 @@ export default function FlowBotVoiceOverlay({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2 }}
-          className="fixed inset-0 z-[125] flex items-center justify-center p-4 bg-[#011827]/75 backdrop-blur-md"
+          className="fixed inset-0 z-[125] flex items-center justify-center p-4 bg-[#011827]/78 backdrop-blur-md"
           role="dialog"
           aria-modal="true"
-          aria-label="KIET FlowBot Voice Co-Pilot"
+          aria-label="KIET FlowBot Live Voice Companion"
         >
           <Motion.div
             initial={{ opacity: 0, scale: 0.94, y: 14 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.94, y: 12 }}
             transition={{ duration: 0.24, ease: EASE_STANDARD }}
-            className="w-full max-w-lg rounded-3xl cf-glass-strong border border-white/15 p-6 sm:p-7 shadow-[0_24px_70px_rgba(0,0,0,0.45)] relative overflow-hidden"
+            className="w-full max-w-lg rounded-3xl cf-glass-strong border border-white/15 p-5 sm:p-7 shadow-[0_24px_70px_rgba(0,0,0,0.48)] relative overflow-hidden"
           >
             {/* TOP CONTROLS */}
-            <div className="flex items-center justify-between gap-2 mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#02324D] text-white text-xs font-semibold">
                 <Sparkles size={13} className="text-[#F36621]" aria-hidden="true" />
-                KIET FlowBot · Voice Co-Pilot
+                KIET FlowBot · Live Companion
+                {usedGeminiVoice && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[#F36621]/25 text-[#FF9E6B] font-bold">
+                    HD Voice
+                  </span>
+                )}
               </div>
-              <div className="flex items-center gap-1">
+
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={selectedVoice}
+                  onChange={(e) => setSelectedVoice(e.target.value)}
+                  aria-label="Select FlowBot AI voice"
+                  className="text-[11px] font-semibold px-2 py-1 rounded-lg bg-[var(--surface-card)] border border-[var(--border-color)] text-[var(--text-primary)] cursor-pointer"
+                >
+                  {VOICE_PROFILES.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
                 {onToggleLanguage && (
                   <button
                     type="button"
@@ -211,33 +321,45 @@ export default function FlowBotVoiceOverlay({
                   type="button"
                   onClick={onToggleVoice}
                   aria-label={voiceEnabled ? "Mute voice replies" : "Enable voice replies"}
-                  className="p-2 rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-secondary)] transition-colors cursor-pointer"
+                  className="p-1.5 rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-secondary)] transition-colors cursor-pointer"
                 >
                   {voiceEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
                 </button>
                 <button
                   type="button"
                   onClick={() => {
-                    stopMic();
+                    stopAll();
                     onClose?.();
                   }}
-                  aria-label="Close Voice Co-Pilot"
-                  className="p-2 rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-secondary)] transition-colors cursor-pointer"
+                  aria-label="Close Live Voice Companion"
+                  className="p-1.5 rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-secondary)] transition-colors cursor-pointer"
                 >
                   <X size={17} />
                 </button>
               </div>
             </div>
 
-            {/* LARGE ANIMATED FLOWBOT CENTERPIECE */}
-            <div className="flex flex-col items-center text-center py-3">
-              <div className="relative flex items-center justify-center w-36 h-36">
-                {listening && (
+            {/* LIVING LIP-SYNC FLOWBOT CENTERPIECE (TAP FOR INSTANT BARGE-IN) */}
+            <div className="flex flex-col items-center text-center py-2">
+              <button
+                type="button"
+                onClick={speaking ? startMic : listening ? stopMic : startMic}
+                title={speaking ? "Tap to interrupt FlowBot and speak" : "Tap to speak"}
+                className="relative flex items-center justify-center w-36 h-36 cursor-pointer group focus:outline-none"
+              >
+                {(listening || speaking) && (
                   <>
                     <Motion.span
-                      className="absolute inset-0 rounded-full border-2 border-[#F36621]/50"
-                      animate={{ scale: [1, 1.32], opacity: [0.7, 0] }}
-                      transition={{ duration: 1.4, repeat: Infinity, ease: "easeOut" }}
+                      className="absolute inset-0 rounded-full border-2 border-[#F36621]/55"
+                      animate={{
+                        scale: speaking ? 1 + audioLevel * 0.35 : [1, 1.32],
+                        opacity: speaking ? 0.4 + audioLevel * 0.5 : [0.7, 0],
+                      }}
+                      transition={
+                        speaking
+                          ? { duration: 0.08 }
+                          : { duration: 1.4, repeat: Infinity, ease: "easeOut" }
+                      }
                     />
                     <Motion.span
                       className="absolute inset-2 rounded-full border-2 border-sky-400/45"
@@ -251,46 +373,107 @@ export default function FlowBotVoiceOverlay({
                     />
                   </>
                 )}
-                <div className="w-28 h-28 rounded-full bg-[#02324D] ring-2 ring-[#F36621]/40 flex items-center justify-center shadow-[0_14px_34px_rgba(2,50,77,0.38)]">
-                  <FlowBotAvatar mood={mood} size="lg" trackCursor={true} />
+                <div className="w-28 h-28 rounded-full bg-[#02324D] ring-2 ring-[#F36621]/45 group-hover:ring-[#F36621] flex items-center justify-center shadow-[0_14px_34px_rgba(2,50,77,0.42)] transition-all">
+                  <FlowBotAvatar
+                    mood={mood}
+                    size="lg"
+                    trackCursor={true}
+                    audioLevel={audioLevel}
+                  />
                 </div>
+              </button>
+
+              {/* REAL-TIME 9-BAR AUDIO VISUALIZER */}
+              <div className="flex items-center justify-center gap-1 h-6 mt-1" aria-hidden="true">
+                {[0.4, 0.7, 0.9, 1.0, 0.85, 1.0, 0.9, 0.7, 0.4].map((w, i) => {
+                  const barH = speaking
+                    ? Math.max(4, Math.round((4 + audioLevel * 20) * w))
+                    : listening
+                      ? 8 + ((i % 3) * 4)
+                      : 4;
+                  return (
+                    <span
+                      key={i}
+                      style={{ height: `${barH}px` }}
+                      className={`w-1 rounded-full transition-all duration-75 ${
+                        speaking
+                          ? "bg-[#F36621]"
+                          : listening
+                            ? "bg-sky-400 animate-pulse"
+                            : "bg-[var(--border-strong)]"
+                      }`}
+                    />
+                  );
+                })}
               </div>
 
-              <p className="mt-3 text-xs font-bold uppercase tracking-widest text-[#F36621]">
-                {listening
-                  ? "Listening… Speak naturally"
-                  : processing
-                    ? "Thinking & executing…"
-                    : "Tap the mic or choose a command"}
+              <p className="mt-1.5 text-xs font-bold uppercase tracking-widest text-[#F36621]">
+                {speaking
+                  ? "Speaking (Tap FlowBot to interrupt)"
+                  : listening
+                    ? "Listening… Speak naturally"
+                    : processing
+                      ? "Thinking & executing…"
+                      : "Ready · Tap the mic or choose a command"}
               </p>
 
               {transcript && (
-                <p className="mt-2 text-xs italic text-[var(--text-secondary)]">
+                <p className="mt-1.5 text-xs italic text-[var(--text-secondary)]">
                   &ldquo;{transcript}&rdquo;
                 </p>
               )}
 
-              <div className="mt-3 w-full rounded-2xl bg-[var(--surface-card)] border border-[var(--border-color)] px-4 py-3 text-sm text-[var(--text-primary)] leading-relaxed">
+              <div className="mt-2.5 w-full rounded-2xl bg-[var(--surface-card)] border border-[var(--border-color)] px-4 py-3 text-sm text-[var(--text-primary)] leading-relaxed">
                 {reply}
               </div>
             </div>
 
-            {/* PRIMARY MIC BUTTON */}
-            <div className="flex items-center justify-center mt-4">
+            {/* PRIMARY CONTROLS: MIC + BARGE-IN + HANDS-FREE TOGGLE */}
+            <div className="flex flex-wrap items-center justify-center gap-2.5 mt-4">
               {speechSupported ? (
-                <button
-                  type="button"
-                  disabled={processing}
-                  onClick={listening ? stopMic : startMic}
-                  className={`inline-flex items-center gap-2.5 px-6 py-3 rounded-full text-sm font-bold text-white shadow-lg transition-all cursor-pointer disabled:opacity-50 ${
-                    listening
-                      ? "bg-red-600 hover:bg-red-700"
-                      : "bg-[#F36621] hover:bg-[#DC5414]"
-                  }`}
-                >
-                  {listening ? <MicOff size={18} /> : <Mic size={18} />}
-                  {listening ? "Stop Listening" : "Tap to Speak"}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    disabled={processing}
+                    onClick={listening ? stopMic : startMic}
+                    className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-bold text-white shadow-lg transition-all cursor-pointer disabled:opacity-50 ${
+                      listening
+                        ? "bg-red-600 hover:bg-red-700"
+                        : "bg-[#F36621] hover:bg-[#DC5414]"
+                    }`}
+                  >
+                    {listening ? <MicOff size={17} /> : <Mic size={17} />}
+                    {listening
+                      ? "Stop Listening"
+                      : speaking
+                        ? "Interrupt & Speak"
+                        : "Tap to Speak"}
+                  </button>
+
+                  {speaking && (
+                    <button
+                      type="button"
+                      onClick={stopAll}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full text-xs font-bold bg-[var(--surface-card)] border border-[var(--border-color)] text-[var(--text-primary)] hover:border-red-500 hover:text-red-500 transition-colors cursor-pointer"
+                    >
+                      <Square size={12} /> Stop
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setHandsFree((h) => !h)}
+                    title="Auto-listen after FlowBot finishes speaking"
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                      handsFree
+                        ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300"
+                        : "bg-[var(--surface-card)] border-[var(--border-color)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    <Radio size={13} className={handsFree ? "animate-pulse" : ""} />
+                    Hands-Free {handsFree ? "ON" : "OFF"}
+                  </button>
+                </>
               ) : (
                 <p className="text-xs text-[var(--text-secondary)]">
                   Browser microphone API unavailable — type or tap any voice command below:
@@ -328,8 +511,8 @@ export default function FlowBotVoiceOverlay({
                 type="text"
                 value={manualText}
                 onChange={(e) => setManualText(e.target.value)}
-                placeholder="Or type a command (e.g., 'I need a bonafide certificate')…"
-                aria-label="Type a Voice Co-Pilot command"
+                placeholder="Ask anything or say 'Verify CF-2026-900001'…"
+                aria-label="Type a Voice Companion command"
                 className="cf-input text-sm min-h-10 py-2"
               />
               <button
