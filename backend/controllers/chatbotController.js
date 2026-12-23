@@ -9,6 +9,12 @@ import { sanitizeText, serializeSupportRequest } from "../utils/supportUtils.js"
 import { calculatePosition } from "../utils/queueUtils.js";
 import { recommendDepartmentRouting } from "../services/routing.service.js";
 import { getDemoScopeFilter, isDemoModeEnabled } from "../utils/demoMode.js";
+import {
+  answerCampusQueryWithGemini,
+  clearGeminiSession,
+  draftServiceRequestWithGemini,
+  isGeminiConfigured,
+} from "../services/geminiFlowBot.service.js";
 
 const CHATBOT_BASE_URL = process.env.CHATBOT_URL || "http://localhost:8005";
 const PYTHON_AI_SERVICE_URL = `${CHATBOT_BASE_URL}/chat`;
@@ -371,6 +377,7 @@ export const queryChatbot = async (req, res) => {
   try {
     const cleanMessage = sanitizeText(req.body?.message || "", 600);
     const reset = Boolean(req.body?.reset);
+    const language = req.body?.language === "hi" ? "hi" : "en";
 
     if (!cleanMessage && !reset) {
       return res.status(400).json({ message: "Message is required" });
@@ -387,6 +394,7 @@ export const queryChatbot = async (req, res) => {
     }
 
     if (reset && !cleanMessage) {
+      clearGeminiSession(identity.sessionKey);
       try {
         await fetch(PYTHON_AI_SERVICE_URL, {
           method: "POST",
@@ -412,6 +420,19 @@ export const queryChatbot = async (req, res) => {
     }
 
     const context = await buildSafeAssistantContext(identity, cleanMessage);
+
+    // Primary AI Engine: Official Gemini API (fast, grounded in live MongoDB context, works on Render & local)
+    if (isGeminiConfigured()) {
+      const geminiResult = await answerCampusQueryWithGemini({
+        message: cleanMessage,
+        sessionKey: identity.sessionKey,
+        context,
+        language,
+      });
+      if (geminiResult) {
+        return res.json(geminiResult);
+      }
+    }
 
     try {
       const response = await fetch(PYTHON_AI_SERVICE_URL, {
@@ -465,5 +486,41 @@ export const queryChatbot = async (req, res) => {
   } catch (error) {
     console.error("Chatbot Controller Error:", error.message);
     res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+/**
+ * POST /api/chatbot/flowbot-draft
+ * Converts any natural spoken or typed student utterance into a clean, formal,
+ * smart-routed service request draft powered by Gemini Helium (with safe deterministic fallback).
+ */
+export const draftFlowBotRequest = async (req, res) => {
+  try {
+    const cleanText = sanitizeText(req.body?.text || req.body?.message || "", 600);
+    const language = req.body?.language === "hi" ? "hi" : "en";
+    if (!cleanText) {
+      return res.status(400).json({ message: "Request description text is required" });
+    }
+
+    const identity = await resolveVerifiedIdentity(req);
+    if (!checkRateLimit(identity.sessionKey)) {
+      return res.status(429).json({
+        message: "Too many requests. Please wait a moment before trying again.",
+      });
+    }
+
+    const context = await buildSafeAssistantContext(identity, cleanText);
+    const draft = await draftServiceRequestWithGemini({
+      rawText: cleanText,
+      routingResult: context.routingSuggestion,
+      departments: context.departments,
+      campusServices: context.campusServices,
+      language,
+    });
+
+    return res.json(draft);
+  } catch (error) {
+    console.error("FlowBot Draft Error:", error.message);
+    return res.status(500).json({ message: "Failed to draft service request" });
   }
 };

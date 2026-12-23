@@ -8,8 +8,11 @@ import {
   XCircle,
   AlertCircle,
   ShieldCheck,
+  Sparkles,
+  ScanLine,
 } from "lucide-react";
 import toast from "react-hot-toast";
+import api from "../../services/api";
 import {
   deleteRequestDocument,
   openAuthorizedDocument,
@@ -40,6 +43,35 @@ export default function RequestDocumentsPanel({
   const [rejectingDocId, setRejectingDocId] = useState(null);
   const [rejectReason, setRejectReason] = useState("");
   const [verifyingId, setVerifyingId] = useState("");
+  const [precheckLoading, setPrecheckLoading] = useState(false);
+  const [precheckResult, setPrecheckResult] = useState(null);
+
+  const handleAiPrecheck = async (file) => {
+    if (!file) return;
+    try {
+      setPrecheckLoading(true);
+      setPrecheckResult(null);
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append(
+        "expectedDocName",
+        customDocName.trim() ||
+          missingMandatory[0]?.name ||
+          requirements[0]?.name ||
+          "Required Campus Document"
+      );
+      fd.append("serviceName", request?.serviceName || request?.department?.name || "Campus Service");
+      const res = await api.post("/documents/precheck", fd, {
+        headers: { "Content-Type": "multipart/form-data" },
+        timeout: 20000,
+      });
+      setPrecheckResult({ ...res.data, fileName: file.name });
+    } catch (err) {
+      toast.error(err.response?.data?.message || "AI Pre-Check failed. Try a JPG, PNG, or PDF under 5MB.");
+    } finally {
+      setPrecheckLoading(false);
+    }
+  };
 
   const submitted = request?.submittedDocuments || [];
   const requirements = request?.serviceDocumentRequirements || [];
@@ -136,6 +168,87 @@ export default function RequestDocumentsPanel({
             <strong>Missing mandatory documents:</strong>{" "}
             {missingMandatory.map((d) => d.name).join(", ")}
           </span>
+        </div>
+      )}
+
+      {/* FEATURE 1: GEMINI VISION AI DOCUMENT PRE-CHECK SCANNER */}
+      {mode === "student" && request?.status !== "closed" && (
+        <div className="rounded-xl border border-[#02324D]/20 dark:border-sky-400/25 bg-[var(--surface-subtle)] p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ScanLine size={15} className="text-[#F36621]" />
+              <div>
+                <p className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+                  AI Document Pre-Check Scanner
+                  <Sparkles size={12} className="text-[#F36621]" />
+                </p>
+                <p className="text-[11px] text-[var(--text-secondary)]">
+                  Scan a photo or PDF before uploading to catch blur, cropping, or wrong document type.
+                </p>
+              </div>
+            </div>
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#02324D] hover:bg-[#0A4668] text-white text-xs font-semibold transition-colors cursor-pointer shrink-0">
+              <Sparkles size={12} />
+              {precheckLoading ? "Scanning…" : "Pre-Check with AI"}
+              <input
+                type="file"
+                accept=".jpg,.jpeg,.png,.webp,.pdf"
+                disabled={precheckLoading}
+                className="sr-only"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleAiPrecheck(f);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+          </div>
+
+          {precheckResult && (
+            <div
+              className={`rounded-xl border p-3 text-xs space-y-1.5 ${
+                precheckResult.status === "ready"
+                  ? "border-emerald-500/35 bg-emerald-500/8"
+                  : precheckResult.status === "mismatch"
+                    ? "border-red-500/35 bg-red-500/8"
+                    : "border-amber-500/35 bg-amber-500/8"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-[var(--text-primary)] truncate">
+                  {precheckResult.fileName}
+                </span>
+                <Badge
+                  tone={
+                    precheckResult.status === "ready"
+                      ? "success"
+                      : precheckResult.status === "mismatch"
+                        ? "danger"
+                        : "warning"
+                  }
+                >
+                  {precheckResult.status === "ready"
+                    ? "Ready to Upload"
+                    : precheckResult.status === "mismatch"
+                      ? "Possible Mismatch"
+                      : "Needs Review"}
+                </Badge>
+              </div>
+              <p className="text-[var(--text-secondary)] leading-relaxed">
+                {precheckResult.summary}
+              </p>
+              {Array.isArray(precheckResult.tips) && precheckResult.tips.length > 0 && (
+                <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-[var(--text-secondary)]">
+                  {precheckResult.tips.map((tip, idx) => (
+                    <li key={idx}>{tip}</li>
+                  ))}
+                </ul>
+              )}
+              <p className="text-[10px] text-[var(--text-tertiary)] pt-0.5">
+                Advisory AI pre-check only — official verification is performed by KIET department staff.
+              </p>
+            </div>
+          )}
         </div>
       )}
 

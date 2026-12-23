@@ -9,6 +9,7 @@ import {
   openPrivateDocumentStream,
   savePrivateDocument,
 } from "../services/documentStorage.service.js";
+import { precheckDocumentWithGemini } from "../services/geminiFlowBot.service.js";
 import { sanitizeText, serializeSupportRequest } from "../utils/supportUtils.js";
 
 const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
@@ -365,5 +366,31 @@ export const verifyRequestDocument = async (req, res) => {
   } catch (error) {
     console.error("Verify document error:", error.message);
     res.status(500).json({ message: "Unable to verify document" });
+  }
+};
+
+/* ======================================================
+   STUDENT / AUTH: AI DOCUMENT PRE-CHECK (GEMINI VISION)
+====================================================== */
+export const precheckStudentDocument = async (req, res) => {
+  try {
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({ message: "Please select a document image or PDF to scan." });
+    }
+
+    const expectedDocName = sanitizeText(req.body?.expectedDocName || "Required Document", 120);
+    const serviceName = sanitizeText(req.body?.serviceName || "Campus Service", 120);
+
+    const result = await precheckDocumentWithGemini({
+      buffer: req.file.buffer,
+      mimeType: req.file.mimetype,
+      expectedDocName,
+      serviceName,
+    });
+
+    res.json(result);
+  } catch (error) {
+    console.error("Pre-check document error:", error.message);
+    res.status(500).json({ message: "Unable to pre-check document right now" });
   }
 };

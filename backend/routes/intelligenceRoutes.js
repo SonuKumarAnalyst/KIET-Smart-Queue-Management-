@@ -16,6 +16,7 @@ export const createIntelligenceRouter = (expectedRole) => {
   router.get("/forecasts", protect, h.getForecasts);
   router.get("/recommendations", protect, h.getRecommendations);
   router.get("/export", protect, h.exportCsv);
+  router.post("/ai-briefing", protect, h.getAiBriefing);
 
   return router;
 };

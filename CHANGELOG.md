@@ -8,6 +8,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### KIET FlowBot — Interactive AI Robot Companion & Co-Pilot Suite (2026-12-23)
+
+#### Added
+- **Expressive KIET FlowBot Mascot (`frontend/src/components/robot/FlowBotAvatar.jsx`)**: Custom KIET Navy (`#02324D`) & Orange (`#F36621`) SVG + Framer Motion robot with cursor-tracking eyes, natural blinking, live reactive moods (`idle`, `greeting`, `thinking`, `listening`, `happy`, `empathetic`), and `prefers-reduced-motion` support.
+- **AI Document Pre-Check Scanner (Gemini Vision)** (`POST /api/documents/precheck`, `RequestDocumentsPanel.jsx`): In-memory multimodal file scan (JPG/PNG/WEBP/PDF up to 5MB, never persisted or logged) that checks clarity and document match before official upload.
+- **Live Public Campus TV / Kiosk Display Board** (`GET /api/services/display-board`, `frontend/src/pages/DisplayBoard.jsx`, `/display`): Full-screen dark-navy waiting-hall display with real-time Socket.IO updates, animated Now Serving token cards, optional Web Speech voice counter announcements, fullscreen mode, and live service availability pills (zero student PII).
+- **Staff AI Reply Co-Pilot & Thread Summarizer** (`POST /api/staff/support-requests/:id/ai-assist`, `RequestDetailDrawer.jsx`): Department-authorized one-click Gemini reply drafting (with suggested next status) and 3-bullet thread summarization.
+- **Admin/Staff AI Executive Briefing & Printable Report** (`POST /api/{admin,staff}/intelligence/ai-briefing`, `ServiceIntelligenceDashboard.jsx`): Generates data-grounded executive briefings from live MongoDB analytics plus one-click `Print / PDF` export.
+- **Multilingual EN / हिंदी KIET FlowBot** (`Chatbot.jsx`, `FlowBotVoiceOverlay.jsx`, `geminiFlowBot.service.js`): One-click `EN` / `हिंदी` toggle supporting Hindi/Hinglish voice and chat while drafting official university requests in formal English.
+- **Unified Notification Bell & Action Center** (`frontend/src/components/NotificationCenter.jsx`, `DashboardSidebar.jsx`): Live Socket.IO activity popover with unread counter, mark-all-read, and one-click jump links across Student, Staff, and Admin workspaces.
+- **Gemini AI Engine (`backend/services/geminiFlowBot.service.js`, `POST /api/chatbot/flowbot-draft`, `POST /api/chatbot/query`)**: Integrated official `@google/genai` SDK (`gemini-helium`, configured via `GEMINI_API_KEY` in `backend/.env`) for structured formal request drafting, grounded live-MongoDB campus Q&A, and one-click **"Polish & Draft with FlowBot AI"** inside Student Helpdesk (with clean deterministic fallback when unconfigured).
+- **Agentic "Do It For Me" Co-Pilot (`frontend/src/lib/flowbotIntents.js`, `Chatbot.jsx`, `StudentDashboard.jsx`, `StudentHelpdesk.jsx`)**: Detects natural-language service needs (e.g., *"I need a bonafide certificate"*), calls `/api/chatbot/flowbot-draft`, switches to Requests & Helpdesk, and pre-fills a polished formal Subject, Description, Department, Service, and Category for 1-click confirmation.
+- **Live Socket.IO Event-Reactive Robot (`frontend/src/components/robot/useFlowBotReactions.js`)**: Reacts in real time to `ticket_called`, `emergency_your_turn`, `emergency_approved`, `support_request_updated`, `support_request_transferred`, and `service_availability_updated` with animated speech alerts and one-click navigation.
+- **Full Voice Co-Pilot Overlay (`frontend/src/components/robot/FlowBotVoiceOverlay.jsx`)**: Hands-free voice & command modal with pulsing soundwave rings, Web Speech STT/TTS, direct workspace navigation, Agentic pre-fill, and fallback quick-command chips.
+- **"Click Anything to Explain" X-Ray Inspector (`frontend/src/components/robot/FlowBotXRayOverlay.jsx`)**: Interactive page scanner that highlights hovered widgets and opens a FlowBot breakdown card showing what each widget does, its live MongoDB/Socket.IO data source, and next action.
+- **Guided Tours & Presentation Auto-Pilot (`frontend/src/components/robot/FlowBotTourOverlay.jsx`, `frontend/src/lib/flowbotTours.js`)**: Role-aware spotlight walkthroughs for Public, Student, Staff, and Admin workspaces plus an auto-advancing **Auto-Pilot Showcase** mode (`Demo` button or `Ctrl+Shift+D`) with progress bar, Pause/Resume, and optional voice narration.
+
+#### Changed
+- **Global Availability & Tour Anchors (`frontend/src/App.jsx`, `Home.jsx`, `StudentDashboard.jsx`, `StaffDashboard.jsx`, `AdminDashboard.jsx`)**: Enabled KIET FlowBot across Public, Student, Staff, Admin, and Profile routes (hidden on Login, Signup, and Guest QR routes) and added `data-tour` anchors and tab-navigation listeners across dashboards.
+
 ### KIET CampusFlow 2.0 — Bento Student Cockpit, Command Centres & Clean Product Presentation (2026-12-23)
 
 #### Changed

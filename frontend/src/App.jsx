@@ -8,6 +8,7 @@ const Home = lazy(() => import("./pages/Home"));
 const Login = lazy(() => import("./pages/Login"));
 const Signup = lazy(() => import("./pages/Signup"));
 const About = lazy(() => import("./pages/About"));
+const DisplayBoard = lazy(() => import("./pages/DisplayBoard"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
 const StudentDashboard = lazy(() => import("./pages/student/StudentDashboard"));
@@ -43,17 +44,16 @@ function Layout({ children }) {
     path.startsWith("/login") ||
     path.startsWith("/signup");
 
+  const isDisplayRoute = path.startsWith("/display");
+
   const isDashboardRoute =
     path.startsWith("/student") ||
     path.startsWith("/staff") ||
     path.startsWith("/admin") ||
     path.startsWith("/profile");
 
-  const hideLayout = isGuestRoute || isAuthRoute || isDashboardRoute;
+  const hideLayout = isGuestRoute || isAuthRoute || isDashboardRoute || isDisplayRoute;
   const showFooter = path === "/" || path === "/about";
-
-  const isStaffRoute = path.startsWith("/staff");
-  const isAdminRoute = path.startsWith("/admin");
 
   return (
     <div className="relative min-h-screen bg-[var(--bg-primary)] text-[var(--text-primary)] transition-colors duration-200">
@@ -66,7 +66,7 @@ function Layout({ children }) {
       <CommandPalette />
       <VideoCallModal />
       {isDashboardRoute && <FeedbackPrompt />}
-      {!isStaffRoute && !isAdminRoute && !isAuthRoute && !isGuestRoute && <Chatbot />}
+      {!isAuthRoute && !isGuestRoute && !isDisplayRoute && <Chatbot />}
       <Toaster
         position="top-right"
         toastOptions={{
@@ -106,6 +106,7 @@ export default function App() {
             {/* Public Routes */}
             <Route path="/" element={<Home />} />
             <Route path="/about" element={<About />} />
+            <Route path="/display" element={<DisplayBoard />} />
             <Route path="/login" element={<Login />} />
             <Route path="/signup" element={<Signup />} />
 

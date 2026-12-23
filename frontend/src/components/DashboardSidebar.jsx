@@ -3,6 +3,7 @@ import { LogOut, Menu, Search, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { AnimatePresence, motion as Motion } from "framer-motion";
 import ThemeToggle from "./ThemeToggle";
+import NotificationCenter from "./NotificationCenter";
 import { logoutUser } from "../services/auth";
 
 const DashboardSidebar = ({ title, subtitle, tabs, activeTab, setActiveTab }) => {
@@ -62,6 +63,10 @@ const DashboardSidebar = ({ title, subtitle, tabs, activeTab, setActiveTab }) =>
             </div>
           </button>
           <div className="flex items-center gap-1.5">
+            <NotificationCenter
+              role={storedUser?.role || "student"}
+              onSelectTab={setActiveTab}
+            />
             <ThemeToggle variant="sidebar" />
             <button
               type="button"

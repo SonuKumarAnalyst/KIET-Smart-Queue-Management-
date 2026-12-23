@@ -1,4 +1,5 @@
 import User from "../models/User.js";
+import { generateExecutiveBriefing } from "../services/geminiFlowBot.service.js";
 import {
   parseIntelligenceFilters,
   getExecutiveOverview,
@@ -223,6 +224,48 @@ export const createIntelligenceHandlers = (expectedRole) => ({
     } catch (error) {
       console.error("Intelligence CSV export error:", error);
       res.status(500).json({ message: "Unable to export intelligence report" });
+    }
+  },
+
+  getAiBriefing: async (req, res) => {
+    try {
+      const ctx = await resolveScopeAndFilters(req, expectedRole);
+      if (ctx.status !== 200) return res.status(ctx.status).json({ message: ctx.message });
+
+      const { filters } = ctx;
+      const [overview, requests, performance, queues, workload, forecasts] = await Promise.all([
+        getExecutiveOverview(filters),
+        getRequestAnalytics(filters),
+        getPerformanceAnalytics(filters),
+        getQueueIntelligence(filters),
+        getStaffWorkload(filters),
+        getPredictiveForecasts(filters),
+      ]);
+
+      const recommendations = buildOperationalRecommendations({
+        performance,
+        queues,
+        workload,
+        forecasts,
+      });
+
+      const briefing = await generateExecutiveBriefing({
+        scope: expectedRole,
+        summaryData: {
+          overview,
+          requests,
+          performance,
+          queues,
+          workload,
+          forecasts,
+          recommendations,
+        },
+      });
+
+      res.json(briefing);
+    } catch (error) {
+      console.error("Intelligence AI briefing error:", error);
+      res.status(500).json({ message: "Unable to generate AI executive briefing" });
     }
   },
 });

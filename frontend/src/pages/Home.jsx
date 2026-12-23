@@ -166,7 +166,10 @@ export default function Home() {
                 KIET Deemed to be University · Ghaziabad
               </div>
 
-              <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight leading-[1.06] text-white">
+              <h1
+                data-tour="hero-headline"
+                className="font-display text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight leading-[1.06] text-white"
+              >
                 Your Campus.{" "}
                 <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#FF8A4C] to-[#F36621]">
                   Connected.
@@ -183,7 +186,10 @@ export default function Home() {
                 for KIET students, department staff, and administrators.
               </p>
 
-              <div className="mt-9 flex flex-col sm:flex-row items-stretch sm:items-center gap-3.5">
+              <div
+                data-tour="hero-cta"
+                className="mt-9 flex flex-col sm:flex-row items-stretch sm:items-center gap-3.5"
+              >
                 {token && role ? (
                   <Link to={`/${role}`}>
                     <Button variant="primary" size="lg" className="w-full sm:w-auto">
@@ -222,6 +228,7 @@ export default function Home() {
 
             {/* RIGHT GLASSMORPHIC PRODUCT VISUALIZATION (REPRESENTATIVE PREVIEW) */}
             <Motion.div
+              data-tour="hero-preview"
               initial={{ opacity: 0, y: 18, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1], delay: 0.1 }}

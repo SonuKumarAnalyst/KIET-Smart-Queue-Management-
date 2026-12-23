@@ -128,6 +128,15 @@ export default function StaffDashboard({ initialTab = "overview" }) {
   }, [selectedSupportRequest]);
 
   useEffect(() => {
+    const handleFlowBotTab = (e) => {
+      const targetTab = e?.detail?.tab;
+      if (targetTab) setActiveTab(targetTab);
+    };
+    window.addEventListener("campusflow-staff-navigate", handleFlowBotTab);
+    return () => window.removeEventListener("campusflow-staff-navigate", handleFlowBotTab);
+  }, []);
+
+  useEffect(() => {
     activeTicketRef.current = activeTicketData;
   }, [activeTicketData]);
 
@@ -735,7 +744,10 @@ export default function StaffDashboard({ initialTab = "overview" }) {
               {activeTab === "overview" && (
                 <div className="space-y-6">
                   {/* STAFF OPERATIONS COMMAND BANNER */}
-                  <section className="relative overflow-hidden rounded-3xl bg-[#01263A] text-white p-6 sm:p-7 shadow-[var(--shadow-lg)]">
+                  <section
+                    data-tour="staff-command"
+                    className="relative overflow-hidden rounded-3xl bg-[#01263A] text-white p-6 sm:p-7 shadow-[var(--shadow-lg)]"
+                  >
                     <div className="cf-ambient-mesh absolute inset-0 pointer-events-none" aria-hidden="true" />
                     <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
                       <div className="space-y-2">
@@ -898,7 +910,7 @@ export default function StaffDashboard({ initialTab = "overview" }) {
 
                   {/* NOW SERVING + ACTION BAR */}
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                    <Card className="lg:col-span-7 overflow-hidden flex flex-col">
+                    <Card data-tour="staff-serving" className="lg:col-span-7 overflow-hidden flex flex-col">
                       <div className="bg-[#02324D] text-white p-7 sm:p-9 text-center flex-1 flex flex-col items-center justify-center">
                         <p className="text-xs font-bold uppercase tracking-[0.22em] text-white/65">
                           Currently Serving
@@ -1208,7 +1220,7 @@ export default function StaffDashboard({ initialTab = "overview" }) {
 
               {/* ==================== TAB: SUPPORT REQUESTS ==================== */}
               {activeTab === "helpdesk" && (
-                <div className="space-y-6">
+                <div data-tour="staff-requests" className="space-y-6">
                   <PageHeader
                     eyebrow="Department Service Requests"
                     title="Student Support Requests"
@@ -1391,18 +1403,22 @@ export default function StaffDashboard({ initialTab = "overview" }) {
 
               {/* ==================== TAB: DEPT. SERVICES ==================== */}
               {activeTab === "services" && (
-                <ServiceManager
-                  mode="staff"
-                  staffDepartment={staff?.department}
-                />
+                <div data-tour="staff-services">
+                  <ServiceManager
+                    mode="staff"
+                    staffDepartment={staff?.department}
+                  />
+                </div>
               )}
 
               {/* ==================== TAB: DEPT. INTELLIGENCE ==================== */}
               {activeTab === "intelligence" && (
-                <ServiceIntelligenceDashboard
-                  mode="staff"
-                  staffDepartment={staff?.department}
-                />
+                <div data-tour="staff-intelligence">
+                  <ServiceIntelligenceDashboard
+                    mode="staff"
+                    staffDepartment={staff?.department}
+                  />
+                </div>
               )}
 
               {/* ==================== TAB: APPOINTMENTS ==================== */}

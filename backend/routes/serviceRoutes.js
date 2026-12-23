@@ -13,6 +13,7 @@ import {
   restoreServiceAvailability,
   updateServiceSchedule,
   getServiceAvailabilityHistory,
+  getPublicDisplayBoard,
 } from "../controllers/serviceController.js";
 
 const router = express.Router();
@@ -31,6 +32,7 @@ router.get("/:serviceId/availability/history", protect, getServiceAvailabilityHi
 router.put("/:serviceId/schedule", protect, updateServiceSchedule);
 
 // Public / Student directory routes
+router.get("/display-board", getPublicDisplayBoard);
 router.get("/", listActiveServices);
 router.get("/department/:departmentId", getServicesByDepartment);
 router.get("/:serviceId", getServiceById);

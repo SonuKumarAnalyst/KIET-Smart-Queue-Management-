@@ -5,6 +5,7 @@ import User from "../models/User.js";
 import AuditLog from "../models/AuditLog.js";
 import { io } from "../server.js";
 import { getRoutingRecommendationFromDB } from "../services/routing.service.js";
+import { assistStaffWithRequest } from "../services/geminiFlowBot.service.js";
 import { serializeService } from "../utils/serviceUtils.js";
 import { getDemoScopeFilter, isDemoRequest } from "../utils/demoMode.js";
 import {
@@ -686,5 +687,44 @@ export const transferSupportRequest = async (req, res) => {
   } catch (error) {
     console.error("Transfer support request error:", error);
     res.status(500).json({ message: "Unable to transfer support request" });
+  }
+};
+
+/* ======================================================
+   STAFF / ADMIN: AI REPLY CO-PILOT & THREAD SUMMARIZER
+====================================================== */
+export const aiAssistSupportRequest = async (req, res) => {
+  try {
+    if (!["staff", "admin"].includes(req.user.role)) {
+      return res.status(403).json({ message: "Staff or administrator access required" });
+    }
+
+    const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({ message: "Invalid support request ID" });
+    }
+
+    const mode = req.body?.mode === "summary" ? "summary" : "reply";
+    const request = await populateRequest(SupportRequest.findById(id));
+    if (!request) {
+      return res.status(404).json({ message: "Service request not found" });
+    }
+
+    if (req.user.role === "staff") {
+      const staff = await User.findById(req.user.id).select("department");
+      const reqDeptId = request.department?._id?.toString() || request.department?.toString();
+      if (!staff?.department || reqDeptId !== staff.department.toString()) {
+        return res.status(403).json({
+          message: "You can only use AI Assist on requests assigned to your department",
+        });
+      }
+    }
+
+    const serialized = serializeSupportRequest(request);
+    const result = await assistStaffWithRequest({ request: serialized, mode });
+    res.json(result);
+  } catch (error) {
+    console.error("Staff AI assist error:", error);
+    res.status(500).json({ message: "Unable to run AI Assist right now" });
   }
 };

@@ -104,9 +104,26 @@ export default function StudentDashboard({ initialTab = "dashboard" }) {
         setActiveTab(targetTab);
       }
     };
+    const handlePrefillRequest = (event) => {
+      const detail = event?.detail;
+      if (!detail || typeof detail !== "object") return;
+      setPrefillRequest({
+        departmentId: detail.departmentId || "",
+        serviceId: detail.serviceId || "",
+        serviceName: detail.serviceName || "",
+        category: detail.category || "other",
+        subject: detail.subject || "",
+        description: detail.description || "",
+        nonce: Date.now(),
+      });
+      setActiveTab("helpdesk");
+    };
     window.addEventListener("campusflow-navigate", handleNavigate);
-    return () =>
+    window.addEventListener("campusflow-prefill-request", handlePrefillRequest);
+    return () => {
       window.removeEventListener("campusflow-navigate", handleNavigate);
+      window.removeEventListener("campusflow-prefill-request", handlePrefillRequest);
+    };
   }, []);
 
   const storedUser = useMemo(() => {
@@ -806,7 +823,10 @@ export default function StudentDashboard({ initialTab = "dashboard" }) {
                 return (
                   <div className="space-y-6">
                     {/* SIGNATURE DEEP-NAVY GLASS WELCOME BANNER */}
-                    <section className="relative overflow-hidden rounded-3xl bg-[#01263A] text-white p-6 sm:p-8 shadow-[var(--shadow-lg)]">
+                    <section
+                      data-tour="student-welcome"
+                      className="relative overflow-hidden rounded-3xl bg-[#01263A] text-white p-6 sm:p-8 shadow-[var(--shadow-lg)]"
+                    >
                       <div className="cf-ambient-mesh absolute inset-0 pointer-events-none" aria-hidden="true" />
                       <div className="cf-orb absolute -top-20 -right-16 w-72 h-72 rounded-full bg-[#F36621]/20 blur-3xl pointer-events-none" aria-hidden="true" />
 
@@ -927,7 +947,7 @@ export default function StudentDashboard({ initialTab = "dashboard" }) {
                     {/* ASYMMETRIC PRIMARY COCKPIT: LIVE QUEUE PASS (7 COL) + SERVICE REQUESTS PULSE (5 COL) */}
                     <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
                       {/* LEFT 7 COLS: LIVE DIGITAL QUEUE PASS */}
-                      <div className="xl:col-span-7 space-y-5">
+                      <div data-tour="student-queue" className="xl:col-span-7 space-y-5">
                         {ticketInfo ? (
                           <Card className="overflow-hidden relative border-[#02324D]/25 dark:border-sky-400/20">
                             <div className="bg-gradient-to-br from-[#02324D] via-[#043C5B] to-[#01263A] text-white p-6 sm:p-7 relative overflow-hidden">
@@ -1168,7 +1188,7 @@ export default function StudentDashboard({ initialTab = "dashboard" }) {
                       </div>
 
                       {/* RIGHT 5 COLS: ACTIVE SERVICE REQUESTS TRACKER */}
-                      <Card className="xl:col-span-5 overflow-hidden">
+                      <Card data-tour="student-requests" className="xl:col-span-5 overflow-hidden">
                         <CardHeader
                           title="My Service Requests"
                           description="Latest department updates & document statuses"
@@ -1395,7 +1415,7 @@ export default function StudentDashboard({ initialTab = "dashboard" }) {
 
               {/* ==================== TAB: JOIN QUEUE ==================== */}
               {activeTab === "join" && (
-                <div className="space-y-6">
+                <div data-tour="student-join-queue" className="space-y-6">
                   <PageHeader
                     eyebrow="Campus Services"
                     title="Join a Department Queue"
@@ -1534,17 +1554,19 @@ export default function StudentDashboard({ initialTab = "dashboard" }) {
 
               {/* ==================== TAB: CAMPUS SERVICES ==================== */}
               {activeTab === "services" && (
-                <CampusServiceDirectory
-                  departments={departments}
-                  onSubmitRequest={handleDirectorySubmitRequest}
-                  onJoinQueue={handleDirectoryJoinQueue}
-                  onBookAppointment={handleDirectoryBookAppointment}
-                />
+                <div data-tour="services-directory">
+                  <CampusServiceDirectory
+                    departments={departments}
+                    onSubmitRequest={handleDirectorySubmitRequest}
+                    onJoinQueue={handleDirectoryJoinQueue}
+                    onBookAppointment={handleDirectoryBookAppointment}
+                  />
+                </div>
               )}
 
               {/* ==================== TAB: HELPDESK ==================== */}
               {activeTab === "helpdesk" && (
-                <div>
+                <div data-tour="student-helpdesk">
                   <PageHeader
                     eyebrow="Service Requests & Self-Service"
                     title="Student Helpdesk"

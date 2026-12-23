@@ -1,10 +1,8 @@
 import { Component, useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import {
-  MessageSquare,
   X,
   Send,
-  Bot,
   User,
   RefreshCcw,
   ArrowUpRight,
@@ -12,19 +10,45 @@ import {
   HeartHandshake,
   Sparkles,
   AlertTriangle,
+  Compass,
+  Mic,
+  MicOff,
+  Volume2,
+  VolumeX,
+  EyeOff,
+  ScanSearch,
+  PlayCircle,
+  AudioLines,
 } from "lucide-react";
 import { AnimatePresence, motion as Motion } from "framer-motion";
 import api from "../services/api";
+import { getRoutingRecommendation } from "../services/support";
 import { EASE_STANDARD, messageEntrance } from "../lib/motion";
+import FlowBotAvatar from "./robot/FlowBotAvatar";
+import FlowBotTourOverlay from "./robot/FlowBotTourOverlay";
+import FlowBotVoiceOverlay from "./robot/FlowBotVoiceOverlay";
+import FlowBotXRayOverlay from "./robot/FlowBotXRayOverlay";
+import { useFlowBotReactions } from "./robot/useFlowBotReactions";
+import {
+  FLOWBOT_TOURS,
+  resolveTourKey,
+  getContextualGreeting,
+} from "../lib/flowbotTours";
+import {
+  detectFlowBotIntent,
+  buildDraftSubject,
+} from "../lib/flowbotIntents";
+
+const TIPS_MUTED_KEY = "flowbot_tips_muted";
 
 const INITIAL_MESSAGE = {
-  text: "Hello! I'm the KIET CampusFlow Assistant. Ask me about campus services, required documents, live service availability, your support requests, or your active queue ticket.",
+  text: "Hi! I'm **KIET FlowBot**, your AI CampusFlow Co-Pilot. Ask me anything, say *\"I need a bonafide certificate\"* and I'll pre-fill your request automatically, or launch **Tour**, **Voice**, **X-Ray**, or **Auto-Demo** (`Ctrl+Shift+D`)!",
   sender: "bot",
   options: [
+    { label: "I need a Bonafide Certificate", value: "I need a bonafide certificate" },
     { label: "Campus Services", value: "list services" },
     { label: "My Requests", value: "what is the status of my support request" },
     { label: "My Queue Ticket", value: "my ticket status" },
-    { label: "Active Departments", value: "list departments" },
   ],
   sources: [],
   actions: [],
@@ -41,6 +65,19 @@ function getSessionFingerprint() {
     // Storage may be unavailable in restricted contexts
   }
   return "anon";
+}
+
+function getInitialTipsMuted() {
+  try {
+    return localStorage.getItem(TIPS_MUTED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function getSpeechRecognitionCtor() {
+  if (typeof window === "undefined") return null;
+  return window.SpeechRecognition || window.webkitSpeechRecognition || null;
 }
 
 function normalizeSources(raw) {
@@ -78,7 +115,10 @@ function normalizeActions(raw) {
       if (!label) return null;
       return {
         label,
-        route: typeof item.route === "string" && item.route.startsWith("/") ? item.route : "/student",
+        route:
+          typeof item.route === "string" && item.route.startsWith("/")
+            ? item.route
+            : "/student",
         tab: typeof item.tab === "string" ? item.tab : null,
       };
     })
@@ -123,6 +163,26 @@ function renderFormattedText(text) {
   });
 }
 
+function speakText(text, language = "en") {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const cleaned = String(text || "")
+      .replace(/\*\*/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 420);
+    if (!cleaned) return;
+    const utterance = new SpeechSynthesisUtterance(cleaned);
+    utterance.lang = language === "hi" ? "hi-IN" : "en-IN";
+    utterance.rate = 1.02;
+    utterance.pitch = 1.02;
+    window.speechSynthesis.speak(utterance);
+  } catch {
+    // Ignore browser speech synthesis errors
+  }
+}
+
 class ChatbotErrorBoundary extends Component {
   constructor(props) {
     super(props);
@@ -134,7 +194,7 @@ class ChatbotErrorBoundary extends Component {
   }
 
   componentDidCatch(error) {
-    console.error("CampusFlow Assistant render error:", error);
+    console.error("KIET FlowBot render error:", error);
   }
 
   render() {
@@ -148,11 +208,11 @@ class ChatbotErrorBoundary extends Component {
             <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400">
               <AlertTriangle size={18} aria-hidden="true" />
               <p className="text-sm font-semibold text-[var(--text-primary)]">
-                Assistant ran into a display error
+                KIET FlowBot ran into a display error
               </p>
             </div>
             <p className="text-xs text-[var(--text-secondary)]">
-              Reset the assistant to continue. Your CampusFlow page is unaffected.
+              Reset FlowBot to continue. Your CampusFlow page is unaffected.
             </p>
             <button
               type="button"
@@ -160,7 +220,7 @@ class ChatbotErrorBoundary extends Component {
               className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-[#02324D] text-white hover:bg-[#0A4668] transition-colors cursor-pointer"
             >
               <RefreshCcw size={13} aria-hidden="true" />
-              Reset Assistant
+              Reset FlowBot
             </button>
           </div>
         </div>
@@ -177,28 +237,190 @@ const ChatbotInner = () => {
   const [messages, setMessages] = useState([INITIAL_MESSAGE]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+
+  // Interactive Modes
+  const [tourActive, setTourActive] = useState(false);
+  const [tourAutoPlay, setTourAutoPlay] = useState(false);
+  const [voiceOverlayActive, setVoiceOverlayActive] = useState(false);
+  const [xrayActive, setXrayActive] = useState(false);
+
+  // Audio, Language & Bubble Preferences
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [language, setLanguage] = useState("en");
+  const [listening, setListening] = useState(false);
+  const [tipsMuted, setTipsMuted] = useState(getInitialTipsMuted);
+  const [bubbleVisible, setBubbleVisible] = useState(false);
+  const [dismissedPath, setDismissedPath] = useState("");
+
   const messagesEndRef = useRef(null);
+  const recognitionRef = useRef(null);
   const sessionFingerprintRef = useRef(getSessionFingerprint());
+
+  const tourKey = resolveTourKey(location.pathname || "/");
+  const tourSteps = FLOWBOT_TOURS[tourKey] || FLOWBOT_TOURS.public;
+  const greeting = getContextualGreeting(location.pathname || "/");
+  const speechSupported = Boolean(getSpeechRecognitionCtor());
+  const anyOverlayOpen = tourActive || voiceOverlayActive || xrayActive;
+
+  // Navigation helper shared across Actions, Voice Co-Pilot, and Live Socket Reactions
+  const navigateToTab = useCallback(
+    (route, tab, customEventName = "campusflow-navigate") => {
+      const targetRoute = route || location.pathname || "/student";
+      if (location.pathname !== targetRoute) {
+        navigate(targetRoute, tab ? { state: { tab } } : undefined);
+      }
+      if (tab) {
+        window.dispatchEvent(new CustomEvent(customEventName, { detail: { tab } }));
+        window.setTimeout(() => {
+          window.dispatchEvent(new CustomEvent(customEventName, { detail: { tab } }));
+        }, 120);
+      }
+    },
+    [language, location.pathname, navigate]
+  );
+
+  // Feature 2: Real-Time Socket.IO Live Reactions
+  const { reaction, dismissReaction } = useFlowBotReactions({
+    enabled: !anyOverlayOpen,
+    onNavigate: (route, tab) => {
+      dismissReaction();
+      navigateToTab(route, tab);
+    },
+  });
+
+  // Derive live FlowBot mood
+  const latestMessage = messages[messages.length - 1];
+  const botMood = listening
+    ? "listening"
+    : loading
+      ? "thinking"
+      : latestMessage?.sender === "bot" && latestMessage.escalated
+        ? "empathetic"
+        : latestMessage?.sender === "bot" && messages.length > 1
+          ? "happy"
+          : "greeting";
+
+  const showHelperBubble =
+    !isOpen &&
+    !anyOverlayOpen &&
+    !reaction &&
+    !tipsMuted &&
+    bubbleVisible &&
+    dismissedPath !== location.pathname;
+
+  const launcherMood = reaction
+    ? reaction.mood || "happy"
+    : showHelperBubble
+      ? "greeting"
+      : "idle";
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isOpen]);
 
+  // Show contextual helper bubble gently after arriving on a route
   useEffect(() => {
-    const handleOpen = () => setIsOpen(true);
-    window.addEventListener("open-campus-assistant", handleOpen);
-    return () => window.removeEventListener("open-campus-assistant", handleOpen);
+    if (tipsMuted || isOpen || anyOverlayOpen) return undefined;
+    const timer = window.setTimeout(() => {
+      setBubbleVisible(true);
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [location.pathname, tipsMuted, isOpen, anyOverlayOpen]);
+
+  const stopListening = useCallback(() => {
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // Ignore stop errors
+    }
+    recognitionRef.current = null;
+    setListening(false);
   }, []);
 
-  // Close with Escape key for keyboard accessibility
+  const launchTour = useCallback(
+    (autoPlay = false) => {
+      stopListening();
+      setIsOpen(false);
+      setVoiceOverlayActive(false);
+      setXrayActive(false);
+      setBubbleVisible(false);
+      setDismissedPath(location.pathname);
+      setTourAutoPlay(autoPlay);
+      setTourActive(true);
+    },
+    [location.pathname, stopListening]
+  );
+
+  const launchXRay = useCallback(() => {
+    stopListening();
+    setIsOpen(false);
+    setTourActive(false);
+    setVoiceOverlayActive(false);
+    setBubbleVisible(false);
+    setXrayActive(true);
+  }, [stopListening]);
+
+  const launchVoiceCoPilot = useCallback(() => {
+    stopListening();
+    setIsOpen(false);
+    setTourActive(false);
+    setXrayActive(false);
+    setBubbleVisible(false);
+    setVoiceOverlayActive(true);
+  }, [stopListening]);
+
+  // External triggers + Ctrl+Shift+D Presentation Auto-Pilot shortcut
   useEffect(() => {
-    if (!isOpen) return;
+    const handleOpen = () => {
+      setTourActive(false);
+      setXrayActive(false);
+      setVoiceOverlayActive(false);
+      setIsOpen(true);
+    };
+    const handleStartTourEvent = () => launchTour(false);
+    const handleAutoPilotEvent = () => launchTour(true);
+    const handleKeyShortcut = (e) => {
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        launchTour(true);
+      }
+    };
+
+    window.addEventListener("open-campus-assistant", handleOpen);
+    window.addEventListener("start-flowbot-tour", handleStartTourEvent);
+    window.addEventListener("start-flowbot-autopilot", handleAutoPilotEvent);
+    window.addEventListener("keydown", handleKeyShortcut);
+    return () => {
+      window.removeEventListener("open-campus-assistant", handleOpen);
+      window.removeEventListener("start-flowbot-tour", handleStartTourEvent);
+      window.removeEventListener("start-flowbot-autopilot", handleAutoPilotEvent);
+      window.removeEventListener("keydown", handleKeyShortcut);
+    };
+  }, [launchTour]);
+
+  // Close chat with Escape key
+  useEffect(() => {
+    if (!isOpen) return undefined;
     const handleKeyDown = (e) => {
       if (e.key === "Escape") setIsOpen(false);
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen]);
+
+  // Cleanup speech recognition & speech synthesis on unmount
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.abort();
+      } catch {
+        // Ignore cleanup errors
+      }
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
 
   // Clear local conversation if auth session changes (prevents cross-user leakage)
   const syncSessionIsolation = useCallback(() => {
@@ -209,12 +431,158 @@ const ChatbotInner = () => {
     }
   }, []);
 
+  // Feature 1: "Do It For Me" Agentic Request Pre-fill powered by Gemini FlowBot + Smart Routing
+  const runAgenticPrefill = useCallback(
+    async (rawText) => {
+      let recommendedDeptId = "";
+      let recommendedDeptName = "";
+      let recommendedServiceId = "";
+      let recommendedServiceName = "";
+      let recommendedCategory = "other";
+      let draftedSubject = buildDraftSubject(rawText);
+      let draftedDescription = rawText;
+      let spokenReply = "";
+      let usedGemini = false;
+
+      try {
+        const res = await api.post(
+          "/chatbot/flowbot-draft",
+          { text: rawText, language },
+          { timeout: 15000 }
+        );
+        const draft = res?.data;
+        if (draft && typeof draft === "object") {
+          recommendedDeptId = draft.departmentId || "";
+          recommendedDeptName = draft.departmentName || "";
+          recommendedServiceId = draft.serviceId || "";
+          recommendedServiceName = draft.serviceName || "";
+          recommendedCategory = draft.category || "other";
+          if (draft.subject) draftedSubject = draft.subject;
+          if (draft.description) draftedDescription = draft.description;
+          if (draft.spokenReply) spokenReply = draft.spokenReply;
+          usedGemini = Boolean(draft.usedGemini);
+        }
+      } catch {
+        // Fallback to direct Smart Department Routing if draft endpoint is unreachable
+        try {
+          const res = await getRoutingRecommendation({
+            subject: draftedSubject,
+            description: rawText,
+          });
+          const rec = res?.recommendation || res?.recommended || res;
+          if (rec?.department?._id || rec?.departmentId) {
+            recommendedDeptId = rec.department?._id || rec.departmentId;
+            recommendedDeptName = rec.department?.name || rec.departmentName || "";
+          }
+          if (rec?.service?._id || rec?.serviceId) {
+            recommendedServiceId = rec.service?._id || rec.serviceId;
+            recommendedServiceName = rec.service?.name || rec.serviceName || "";
+          }
+          if (rec?.supportCategory || rec?.recommendedCategory || rec?.service?.relatedSupportCategory) {
+            recommendedCategory =
+              rec.supportCategory || rec.recommendedCategory || rec.service.relatedSupportCategory;
+          }
+          if (recommendedServiceName) {
+            draftedSubject = `Request for ${recommendedServiceName}`;
+            draftedDescription = `Respected Sir/Madam,\n\nI would like to submit a request for ${recommendedServiceName}${
+              recommendedDeptName ? ` through ${recommendedDeptName}` : ""
+            }. Kindly process my application and let me know if any additional verification is required.\n\nThank you.`;
+          }
+        } catch {
+          // Even if routing endpoint is busy, still open & pre-fill the form
+        }
+      }
+
+      if (location.pathname !== "/student") {
+        navigate("/student", { state: { tab: "helpdesk" } });
+      }
+
+      const payload = {
+        departmentId: recommendedDeptId,
+        serviceId: recommendedServiceId,
+        serviceName: recommendedServiceName,
+        category: recommendedCategory,
+        subject: draftedSubject,
+        description: draftedDescription,
+      };
+
+      const dispatchPrefill = () => {
+        window.dispatchEvent(
+          new CustomEvent("campusflow-prefill-request", { detail: payload })
+        );
+      };
+      dispatchPrefill();
+      window.setTimeout(dispatchPrefill, 180);
+
+      const routeSummary = recommendedDeptName
+        ? `**${recommendedDeptName}**${recommendedServiceName ? ` → **${recommendedServiceName}**` : ""}`
+        : "your **Requests & Helpdesk** form";
+
+      const reply =
+        spokenReply ||
+        `Done! I've drafted your formal request for ${routeSummary} with subject **"${draftedSubject}"**. Review the details and click **Submit Request** whenever you're ready!`;
+
+      return {
+        reply,
+        sources: recommendedDeptName
+          ? [
+              {
+                type: usedGemini ? "ai" : "routing",
+                label: usedGemini
+                  ? `FlowBot AI · ${recommendedDeptName}`
+                  : `Smart Routing · ${recommendedDeptName}`,
+              },
+            ]
+          : [],
+      };
+    },
+    [language, location.pathname, navigate]
+  );
+
   const handleOpenToggle = () => {
     syncSessionIsolation();
+    setBubbleVisible(false);
+    setTourActive(false);
+    setVoiceOverlayActive(false);
+    setXrayActive(false);
     setIsOpen(true);
   };
 
+  const handleCloseChat = () => {
+    stopListening();
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setIsOpen(false);
+  };
+
+  const handleDismissBubble = () => {
+    setBubbleVisible(false);
+    setDismissedPath(location.pathname);
+  };
+
+  const handleMuteTips = () => {
+    setTipsMuted(true);
+    setBubbleVisible(false);
+    try {
+      localStorage.setItem(TIPS_MUTED_KEY, "1");
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleToggleVoice = () => {
+    setVoiceEnabled((prev) => {
+      const next = !prev;
+      if (!next && typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      return next;
+    });
+  };
+
   const handleReset = async () => {
+    stopListening();
     setMessages([INITIAL_MESSAGE]);
     setInput("");
     try {
@@ -231,342 +599,808 @@ const ChatbotInner = () => {
 
   const handleActionClick = (action) => {
     if (!action) return;
-    const targetRoute = action.route || "/student";
-    const targetTab = action.tab || null;
-
-    if (location.pathname !== targetRoute) {
-      navigate(targetRoute, targetTab ? { state: { tab: targetTab } } : undefined);
-    }
-    if (targetTab) {
-      window.dispatchEvent(
-        new CustomEvent("campusflow-navigate", { detail: { tab: targetTab } })
-      );
-      setTimeout(() => {
-        window.dispatchEvent(
-          new CustomEvent("campusflow-navigate", { detail: { tab: targetTab } })
-        );
-      }, 120);
-    }
+    navigateToTab(action.route || "/student", action.tab || null);
     if (window.innerWidth < 640) {
       setIsOpen(false);
     }
   };
 
-  const handleSend = async (text = input) => {
-    const trimmed = String(text || "").trim();
-    if (!trimmed || loading) return;
+  const handleSend = useCallback(
+    async (textArg) => {
+      const raw = typeof textArg === "string" ? textArg : input;
+      const trimmed = String(raw || "").trim();
+      if (!trimmed || loading) return;
 
-    syncSessionIsolation();
-    setMessages((prev) => [...prev, { text: trimmed, sender: "user" }]);
-    setInput("");
-    setLoading(true);
+      syncSessionIsolation();
+      setMessages((prev) => [...prev, { text: trimmed, sender: "user" }]);
+      setInput("");
 
-    try {
+      // Check local FlowBot Co-Pilot intents first
+      const intent = detectFlowBotIntent(trimmed, location.pathname);
+      if (intent) {
+        if (intent.type === "tour") {
+          setMessages((prev) => [
+            ...prev,
+            {
+              text: "Starting your interactive **KIET FlowBot Guided Tour** right now!",
+              sender: "bot",
+              sources: [],
+              options: [],
+              actions: [],
+              escalated: false,
+            },
+          ]);
+          window.setTimeout(() => launchTour(false), 350);
+          return;
+        }
+        if (intent.type === "autopilot") {
+          setMessages((prev) => [
+            ...prev,
+            {
+              text: "Launching **Presentation Auto-Pilot Showcase**! Sit back while I walk through this workspace.",
+              sender: "bot",
+              sources: [],
+              options: [],
+              actions: [],
+              escalated: false,
+            },
+          ]);
+          window.setTimeout(() => launchTour(true), 350);
+          return;
+        }
+        if (intent.type === "xray") {
+          setMessages((prev) => [
+            ...prev,
+            {
+              text: "Activating **FlowBot X-Ray Mode**! Click any card, chart, or button on the page and I'll explain it.",
+              sender: "bot",
+              sources: [],
+              options: [],
+              actions: [],
+              escalated: false,
+            },
+          ]);
+          window.setTimeout(() => launchXRay(), 350);
+          return;
+        }
+        if (intent.type === "navigate") {
+          navigateToTab(location.pathname, intent.tab, intent.event);
+          const reply = `Switched you to **${intent.label}**!`;
+          setMessages((prev) => [
+            ...prev,
+            {
+              text: reply,
+              sender: "bot",
+              sources: [],
+              options: [],
+              actions: [],
+              escalated: false,
+            },
+          ]);
+          if (voiceEnabled) speakText(reply, language);
+          return;
+        }
+        if (intent.type === "prefill_request") {
+          setLoading(true);
+          try {
+            const result = await runAgenticPrefill(intent.rawText);
+            setMessages((prev) => [
+              ...prev,
+              {
+                text: result.reply,
+                sender: "bot",
+                sources: result.sources,
+                options: [
+                  { label: "Check required documents", value: "list services" },
+                ],
+                actions: [],
+                escalated: false,
+              },
+            ]);
+            if (voiceEnabled) speakText(result.reply, language);
+          } finally {
+            setLoading(false);
+          }
+          return;
+        }
+      }
+
+      setLoading(true);
+
+      try {
+        const guestToken = localStorage.getItem("guestToken");
+        const response = await api.post(
+          "/chatbot/query",
+          { message: trimmed, language },
+          {
+            timeout: 15000,
+            ...(guestToken ? { headers: { "x-guest-token": guestToken } } : {}),
+          }
+        );
+
+        const data =
+          response && response.data && typeof response.data === "object"
+            ? response.data
+            : {};
+        const replyText =
+          typeof data.response === "string" && data.response.trim()
+            ? data.response.trim()
+            : typeof data.answer === "string" && data.answer.trim()
+              ? data.answer.trim()
+              : "I could not generate a response right now. Please try rephrasing your question.";
+
+        setMessages((prev) => [
+          ...prev,
+          {
+            text: replyText,
+            sender: "bot",
+            options: normalizeOptions(data.options),
+            sources: normalizeSources(data.sources),
+            actions: normalizeActions(data.actions),
+            escalated: Boolean(data.escalated),
+          },
+        ]);
+
+        if (voiceEnabled) {
+          speakText(replyText, language);
+        }
+      } catch (error) {
+        const status = error?.response?.status;
+        const serverMsg =
+          error?.response?.data && typeof error.response.data === "object"
+            ? error.response.data.response || error.response.data.message
+            : null;
+
+        let fallbackText =
+          "I'm having trouble connecting to the CampusFlow Assistant right now. Please try again shortly, or browse Campus Services directly.";
+
+        if (status === 400) {
+          fallbackText =
+            typeof serverMsg === "string" && serverMsg.trim()
+              ? serverMsg
+              : "Please enter a valid question for KIET FlowBot.";
+        } else if (status === 401 || status === 403) {
+          fallbackText =
+            "Your session could not be verified. Please sign in again to access personal request details.";
+        } else if (status === 429) {
+          fallbackText =
+            typeof serverMsg === "string" && serverMsg.trim()
+              ? serverMsg
+              : "You are sending messages too quickly. Please wait a moment and try again.";
+        } else if (
+          status === 502 ||
+          status === 503 ||
+          error?.code === "ECONNABORTED"
+        ) {
+          fallbackText =
+            "The assistant service is temporarily busy or unreachable. Please try again in a moment, or open Campus Services directly.";
+        } else if (status >= 500) {
+          fallbackText =
+            "Something went wrong on the server while answering your question. Please try again in a moment.";
+        }
+
+        setMessages((prev) => [
+          ...prev,
+          {
+            text: fallbackText,
+            sender: "bot",
+            sources: [],
+            options: [{ label: "Try Campus Services", value: "list services" }],
+            actions: [
+              { label: "Open Campus Services", route: "/student", tab: "services" },
+            ],
+            escalated: false,
+          },
+        ]);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [
+      input,
+      language,
+      loading,
+      location.pathname,
+      launchTour,
+      launchXRay,
+      navigateToTab,
+      runAgenticPrefill,
+      syncSessionIsolation,
+      voiceEnabled,
+    ]
+  );
+
+  // Voice Co-Pilot command executor (Feature 3)
+  const handleVoiceCommand = useCallback(
+    async (phrase) => {
+      const intent = detectFlowBotIntent(phrase, location.pathname);
+      if (intent) {
+        if (intent.type === "tour") {
+          window.setTimeout(() => launchTour(false), 180);
+          return {
+            closeOverlay: true,
+            reply: "Starting your interactive guided tour now.",
+          };
+        }
+        if (intent.type === "autopilot") {
+          window.setTimeout(() => launchTour(true), 180);
+          return {
+            closeOverlay: true,
+            reply: "Launching Presentation Auto-Pilot showcase.",
+          };
+        }
+        if (intent.type === "xray") {
+          window.setTimeout(() => launchXRay(), 180);
+          return {
+            closeOverlay: true,
+            reply: "X-Ray Inspector activated. Click any element on screen to inspect it.",
+          };
+        }
+        if (intent.type === "navigate") {
+          navigateToTab(location.pathname, intent.tab, intent.event);
+          return {
+            closeOverlay: true,
+            reply: `Opening ${intent.label}.`,
+          };
+        }
+        if (intent.type === "prefill_request") {
+          const result = await runAgenticPrefill(intent.rawText);
+          return {
+            closeOverlay: true,
+            reply: result.reply.replace(/\*\*/g, ""),
+          };
+        }
+      }
+
+      // Otherwise ask the Phase 6 AI Campus Assistant backend
       const guestToken = localStorage.getItem("guestToken");
       const response = await api.post(
         "/chatbot/query",
-        { message: trimmed },
+        { message: phrase, language },
         {
           timeout: 15000,
           ...(guestToken ? { headers: { "x-guest-token": guestToken } } : {}),
         }
       );
-
-      const data =
-        response && response.data && typeof response.data === "object"
-          ? response.data
-          : {};
-      const replyText =
+      const data = response?.data || {};
+      const answer =
         typeof data.response === "string" && data.response.trim()
           ? data.response.trim()
-          : typeof data.answer === "string" && data.answer.trim()
-            ? data.answer.trim()
-            : "I could not generate a response right now. Please try rephrasing your question.";
+          : "I couldn't find an answer for that right now.";
+      return { closeOverlay: false, reply: answer.replace(/\*\*/g, "") };
+    },
+    [language, location.pathname, launchTour, launchXRay, navigateToTab, runAgenticPrefill]
+  );
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          text: replyText,
-          sender: "bot",
-          options: normalizeOptions(data.options),
-          sources: normalizeSources(data.sources),
-          actions: normalizeActions(data.actions),
-          escalated: Boolean(data.escalated),
-        },
-      ]);
-    } catch (error) {
-      const status = error?.response?.status;
-      const serverMsg =
-        error?.response?.data && typeof error.response.data === "object"
-          ? error.response.data.response || error.response.data.message
-          : null;
+  const handleToggleMic = () => {
+    if (listening) {
+      stopListening();
+      return;
+    }
+    const SpeechRecognitionCtor = getSpeechRecognitionCtor();
+    if (!SpeechRecognitionCtor) return;
 
-      let fallbackText =
-        "I'm having trouble connecting to the CampusFlow Assistant right now. Please try again shortly, or browse Campus Services directly.";
+    try {
+      const recognition = new SpeechRecognitionCtor();
+      recognition.lang = language === "hi" ? "hi-IN" : "en-IN";
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
 
-      if (status === 400) {
-        fallbackText =
-          typeof serverMsg === "string" && serverMsg.trim()
-            ? serverMsg
-            : "Please enter a valid question for the assistant.";
-      } else if (status === 401 || status === 403) {
-        fallbackText =
-          "Your session could not be verified. Please sign in again to access personal request details.";
-      } else if (status === 429) {
-        fallbackText =
-          typeof serverMsg === "string" && serverMsg.trim()
-            ? serverMsg
-            : "You are sending messages too quickly. Please wait a moment and try again.";
-      } else if (status === 502 || status === 503 || error?.code === "ECONNABORTED") {
-        fallbackText =
-          "The assistant service is temporarily busy or unreachable. Please try again in a moment, or open Campus Services directly.";
-      } else if (status >= 500) {
-        fallbackText =
-          "Something went wrong on the server while answering your question. Please try again in a moment.";
-      }
+      recognition.onstart = () => setListening(true);
+      recognition.onend = () => {
+        recognitionRef.current = null;
+        setListening(false);
+      };
+      recognition.onerror = () => {
+        recognitionRef.current = null;
+        setListening(false);
+      };
+      recognition.onresult = (event) => {
+        const transcript = event?.results?.[0]?.[0]?.transcript?.trim();
+        if (transcript) {
+          setInput(transcript);
+          handleSend(transcript);
+        }
+      };
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          text: fallbackText,
-          sender: "bot",
-          sources: [],
-          options: [
-            { label: "Try Campus Services", value: "list services" },
-          ],
-          actions: [
-            { label: "Open Campus Services", route: "/student", tab: "services" },
-          ],
-          escalated: false,
-        },
-      ]);
-    } finally {
-      setLoading(false);
+      recognitionRef.current = recognition;
+      recognition.start();
+    } catch {
+      setListening(false);
     }
   };
 
   return (
-    <div className="chatbot-launcher fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-[90]">
-      <AnimatePresence>
-        {!isOpen && (
-          <Motion.button
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.9 }}
-            transition={{ duration: 0.18, ease: EASE_STANDARD }}
-            type="button"
-            onClick={handleOpenToggle}
-            aria-label="Open KIET CampusFlow Assistant"
-            aria-expanded={isOpen}
-            className="flex items-center gap-2.5 pl-4 pr-5 py-3 rounded-full bg-[#02324D] text-white border border-white/15 shadow-[var(--shadow-lg)] hover:bg-[#0A4668] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F36621]"
-          >
-            <span className="w-2 h-2 rounded-full bg-[#F36621]" aria-hidden="true" />
-            <MessageSquare size={18} aria-hidden="true" />
-            <span className="text-sm font-semibold hidden sm:inline">
-              Campus Assistant
-            </span>
-          </Motion.button>
-        )}
-      </AnimatePresence>
+    <>
+      {/* FEATURE 5 + GUIDED TOUR OVERLAY */}
+      <FlowBotTourOverlay
+        active={tourActive}
+        steps={tourSteps}
+        tourKey={tourKey}
+        autoPlay={tourAutoPlay}
+        voiceEnabled={voiceEnabled}
+        onToggleVoice={handleToggleVoice}
+        onClose={() => {
+          setTourActive(false);
+          setTourAutoPlay(false);
+        }}
+      />
 
-      <AnimatePresence>
-        {isOpen && (
-          <Motion.div
-            initial={{ opacity: 0, y: 14, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 12, scale: 0.96 }}
-            transition={{ duration: 0.22, ease: EASE_STANDARD }}
-            className="chatbot-window w-[calc(100vw-2rem)] sm:w-[400px] h-[72vh] max-h-[580px] cf-glass-strong flex flex-col overflow-hidden"
-            role="dialog"
-            aria-label="KIET CampusFlow Assistant"
-          >
-            {/* HEADER */}
-            <div className="bg-[#02324D] px-4 py-3.5 text-white flex items-center justify-between border-b border-white/10">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-[#F36621] text-white flex items-center justify-center shrink-0">
-                  <Bot size={18} />
-                </div>
-                <div>
-                  <h3 className="font-display font-bold text-sm leading-tight flex items-center gap-1.5">
-                    CampusFlow Assistant
-                    <Sparkles size={13} className="text-[#F36621]" aria-hidden="true" />
-                  </h3>
-                  <p className="text-[11px] text-white/75 flex items-center gap-1.5 mt-0.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                    Context-Aware · KIET Campus Support
+      {/* FEATURE 3: FULL VOICE CO-PILOT OVERLAY */}
+      <FlowBotVoiceOverlay
+        active={voiceOverlayActive}
+        onClose={() => setVoiceOverlayActive(false)}
+        onCommand={handleVoiceCommand}
+        voiceEnabled={true}
+        onToggleVoice={handleToggleVoice}
+        language={language}
+        onToggleLanguage={() => setLanguage((l) => (l === "hi" ? "en" : "hi"))}
+      />
+
+      {/* FEATURE 4: X-RAY INSPECTOR OVERLAY */}
+      <FlowBotXRayOverlay
+        active={xrayActive}
+        onClose={() => setXrayActive(false)}
+        onAskFlowBot={(question) => {
+          setIsOpen(true);
+          window.setTimeout(() => handleSend(question), 160);
+        }}
+      />
+
+      <div className="chatbot-launcher fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-[90] flex flex-col items-end gap-2.5">
+        {/* FEATURE 2: LIVE SOCKET.IO REACTIVE BUBBLE */}
+        <AnimatePresence>
+          {reaction && !isOpen && !anyOverlayOpen && (
+            <Motion.div
+              key={reaction.id}
+              initial={{ opacity: 0, y: 12, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.94 }}
+              transition={{ duration: 0.22, ease: EASE_STANDARD }}
+              className="w-[280px] sm:w-[310px] cf-glass-strong rounded-2xl p-3.5 shadow-[var(--shadow-lg)] border border-[#F36621]/50"
+              role="status"
+              aria-live="assertive"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#F36621] animate-ping" aria-hidden="true" />
+                  <p className="font-display font-bold text-xs text-[var(--text-primary)]">
+                    {reaction.title}
                   </p>
                 </div>
-              </div>
-              <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={handleReset}
-                  className="p-1.5 rounded-lg text-white/75 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                  title="Reset conversation"
-                  aria-label="Reset conversation"
+                  onClick={dismissReaction}
+                  aria-label="Dismiss live alert"
+                  className="p-1 -mt-1 -mr-1 rounded-md text-[var(--text-tertiary)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
-                  <RefreshCcw size={16} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsOpen(false)}
-                  className="p-1.5 rounded-lg text-white/75 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                  aria-label="Close assistant"
-                >
-                  <X size={16} />
+                  <X size={13} />
                 </button>
               </div>
-            </div>
+              <p className="text-xs text-[var(--text-secondary)] leading-relaxed mt-1.5">
+                {reaction.text}
+              </p>
+              {reaction.actionLabel && (
+                <button
+                  type="button"
+                  onClick={reaction.action}
+                  className="mt-2.5 w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F36621] text-white hover:bg-[#DC5414] text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  {reaction.actionLabel}
+                  <ArrowUpRight size={13} />
+                </button>
+              )}
+            </Motion.div>
+          )}
+        </AnimatePresence>
 
-            {/* MESSAGES */}
-            <div
-              className="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar bg-[var(--bg-primary)]"
+        {/* CONTEXTUAL HELPER SPEECH BUBBLE */}
+        <AnimatePresence>
+          {showHelperBubble && (
+            <Motion.div
+              initial={{ opacity: 0, y: 10, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.94 }}
+              transition={{ duration: 0.22, ease: EASE_STANDARD }}
+              className="w-[280px] sm:w-[306px] cf-glass-strong rounded-2xl p-3.5 shadow-[var(--shadow-lg)] border border-[var(--border-color)]"
+              role="status"
               aria-live="polite"
             >
-              {messages.map((msg, index) => (
-                <Motion.div
-                  key={index}
-                  variants={messageEntrance}
-                  initial="initial"
-                  animate="animate"
-                  className={`flex ${msg.sender === "user" ? "justify-end" : "justify-start"}`}
-                >
-                  <div
-                    className={`flex gap-2 max-w-[90%] ${
-                      msg.sender === "user" ? "flex-row-reverse" : "flex-row"
-                    }`}
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#F36621]" aria-hidden="true" />
+                  <p className="font-display font-bold text-xs text-[var(--text-primary)]">
+                    {greeting.title}
+                  </p>
+                </div>
+                <div className="flex items-center gap-0.5 -mt-1 -mr-1">
+                  <button
+                    type="button"
+                    onClick={handleMuteTips}
+                    title="Don't show helper tips again"
+                    aria-label="Mute FlowBot helper tips"
+                    className="p-1 rounded-md text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-secondary)] transition-colors cursor-pointer"
                   >
-                    <div
-                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
-                        msg.sender === "user"
-                          ? "bg-[#F36621] text-white"
-                          : "bg-[#02324D] text-white"
-                      }`}
-                    >
-                      {msg.sender === "user" ? <User size={14} /> : <Bot size={14} />}
-                    </div>
+                    <EyeOff size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDismissBubble}
+                    title="Dismiss tip"
+                    aria-label="Dismiss tip"
+                    className="p-1 rounded-md text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-secondary)] transition-colors cursor-pointer"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              </div>
 
-                    <div className="space-y-2 min-w-0">
-                      {msg.escalated && (
-                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/12 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-[11px] font-medium">
-                          <HeartHandshake size={12} aria-hidden="true" />
-                          Human department support available
-                        </div>
-                      )}
+              <p className="text-xs text-[var(--text-secondary)] leading-relaxed mt-1.5">
+                {greeting.text}
+              </p>
 
-                      <div
-                        className={`px-3.5 py-2.5 rounded-2xl text-sm leading-relaxed whitespace-pre-line break-words ${
-                          msg.sender === "user"
-                            ? "bg-[#F36621] text-white rounded-tr-sm"
-                            : "bg-[var(--surface-card)] text-[var(--text-primary)] border border-[var(--border-color)] rounded-tl-sm shadow-xs"
-                        }`}
-                      >
-                        {renderFormattedText(msg.text)}
-                      </div>
+              <div className="grid grid-cols-2 gap-1.5 mt-3">
+                <button
+                  type="button"
+                  onClick={() => launchTour(false)}
+                  className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#F36621] text-white hover:bg-[#DC5414] text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  <Compass size={13} aria-hidden="true" />
+                  Guided Tour
+                </button>
+                <button
+                  type="button"
+                  onClick={launchVoiceCoPilot}
+                  className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#02324D] text-white hover:bg-[#0A4668] text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  <AudioLines size={13} aria-hidden="true" />
+                  Voice Mode
+                </button>
+              </div>
+            </Motion.div>
+          )}
+        </AnimatePresence>
 
-                      {/* SOURCE REFERENCES */}
-                      {Array.isArray(msg.sources) && msg.sources.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                          {msg.sources.map((src, i) => {
-                            const label =
-                              typeof src === "string" ? src : src?.label || "";
-                            if (!label) return null;
-                            return (
-                              <span
-                                key={i}
-                                className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-[var(--surface-card)] border border-[var(--border-color)] text-[var(--text-secondary)]"
-                              >
-                                <BookOpen
-                                  size={10}
-                                  className="text-[#02324D] dark:text-[#F36621]"
-                                  aria-hidden="true"
-                                />
-                                {label}
-                              </span>
-                            );
-                          })}
-                        </div>
-                      )}
+        {/* FLOATING KIET FLOWBOT LAUNCHER */}
+        <AnimatePresence>
+          {!isOpen && !anyOverlayOpen && (
+            <Motion.button
+              initial={{ opacity: 0, scale: 0.88 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.88 }}
+              whileHover={{ scale: 1.04, y: -2 }}
+              whileTap={{ scale: 0.96 }}
+              transition={{ duration: 0.2, ease: EASE_STANDARD }}
+              type="button"
+              onClick={handleOpenToggle}
+              aria-label="Open KIET FlowBot Assistant"
+              aria-expanded={isOpen}
+              className="group relative flex items-center gap-2 pl-2 pr-3.5 py-1.5 rounded-full bg-[#02324D] text-white border border-white/15 shadow-[0_12px_28px_rgba(2,50,77,0.34)] hover:bg-[#063E5E] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F36621]"
+            >
+              <span
+                className="relative flex items-center justify-center w-11 h-11 rounded-full bg-white/10 ring-1 ring-white/15"
+                aria-hidden="true"
+              >
+                <FlowBotAvatar mood={launcherMood} size="sm" trackCursor={true} />
+                <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-[#02324D]" />
+              </span>
+              <span className="hidden sm:flex flex-col items-start text-left pr-0.5">
+                <span className="font-display text-xs font-bold leading-tight tracking-tight flex items-center gap-1">
+                  KIET FlowBot
+                  <Sparkles size={11} className="text-[#F36621]" aria-hidden="true" />
+                </span>
+                <span className="text-[10px] text-white/75 leading-tight mt-0.5">
+                  AI Co-Pilot · Voice · Tour
+                </span>
+              </span>
+            </Motion.button>
+          )}
+        </AnimatePresence>
 
-                      {/* CLICKABLE WORKFLOW ACTIONS */}
-                      {Array.isArray(msg.actions) && msg.actions.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {msg.actions.map((action, i) => (
-                            <button
-                              key={i}
-                              type="button"
-                              onClick={() => handleActionClick(action)}
-                              className="inline-flex items-center gap-1 text-xs py-1.5 px-3 rounded-lg bg-[#02324D] text-white hover:bg-[#0A4668] transition-colors font-medium cursor-pointer"
-                            >
-                              {action.label}
-                              <ArrowUpRight size={13} aria-hidden="true" />
-                            </button>
-                          ))}
-                        </div>
-                      )}
-
-                      {/* SUGGESTED FOLLOW-UP OPTIONS */}
-                      {Array.isArray(msg.options) && msg.options.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {msg.options.map((opt, i) => (
-                            <button
-                              key={i}
-                              type="button"
-                              onClick={() => handleSend(opt.value)}
-                              className="text-xs py-1 px-2.5 rounded-full bg-[var(--surface-card)] border border-[var(--border-color)] text-[var(--text-primary)] hover:border-[#F36621] hover:text-[#F36621] transition-colors font-medium cursor-pointer"
-                            >
-                              {opt.label}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+        {/* EXPANDED KIET FLOWBOT CHAT WINDOW */}
+        <AnimatePresence>
+          {isOpen && (
+            <Motion.div
+              initial={{ opacity: 0, y: 14, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.96 }}
+              transition={{ duration: 0.22, ease: EASE_STANDARD }}
+              className="chatbot-window w-[calc(100vw-2rem)] sm:w-[416px] h-[75vh] max-h-[620px] cf-glass-strong flex flex-col overflow-hidden"
+              role="dialog"
+              aria-label="KIET FlowBot Assistant"
+            >
+              {/* HEADER */}
+              <div className="bg-[#02324D] px-3.5 py-3 text-white flex items-center justify-between border-b border-white/10">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-11 h-11 rounded-2xl bg-white/10 ring-1 ring-white/15 flex items-center justify-center shrink-0">
+                    <FlowBotAvatar mood={botMood} size="sm" trackCursor={true} />
                   </div>
-                </Motion.div>
-              ))}
-
-              {loading && (
-                <div className="flex justify-start" aria-label="Assistant is typing">
-                  <div className="bg-[var(--surface-card)] border border-[var(--border-color)] px-3.5 py-2.5 rounded-2xl rounded-tl-sm flex gap-1.5">
-                    <span className="w-1.5 h-1.5 bg-[var(--text-tertiary)] rounded-full animate-bounce" />
-                    <span className="w-1.5 h-1.5 bg-[var(--text-tertiary)] rounded-full animate-bounce [animation-delay:0.15s]" />
-                    <span className="w-1.5 h-1.5 bg-[var(--text-tertiary)] rounded-full animate-bounce [animation-delay:0.3s]" />
+                  <div className="min-w-0">
+                    <h3 className="font-display font-bold text-sm leading-tight flex items-center gap-1.5 truncate">
+                      KIET FlowBot
+                      <Sparkles
+                        size={13}
+                        className="text-[#F36621] shrink-0"
+                        aria-hidden="true"
+                      />
+                    </h3>
+                    <p className="text-[11px] text-white/75 flex items-center gap-1.5 mt-0.5 truncate">
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          listening
+                            ? "bg-[#F36621] animate-pulse"
+                            : loading
+                              ? "bg-amber-400 animate-pulse"
+                              : "bg-emerald-400"
+                        }`}
+                      />
+                      {listening
+                        ? "Listening to your voice…"
+                        : loading
+                          ? "Thinking…"
+                          : "AI Co-Pilot · KIET CampusFlow"}
+                    </p>
                   </div>
                 </div>
-              )}
-              <div ref={messagesEndRef} />
-            </div>
 
-            {/* INPUT */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleSend();
-              }}
-              className="p-3 bg-[var(--surface-card)] border-t border-[var(--border-color)] flex gap-2"
-            >
-              <input
-                type="text"
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                maxLength={1000}
-                placeholder="Ask about services, documents, or requests…"
-                aria-label="Ask KIET CampusFlow Assistant"
-                className="cf-input text-sm min-h-10 py-2"
-              />
-              <button
-                type="submit"
-                disabled={loading || !input.trim()}
-                aria-label="Send message"
-                className="px-3.5 rounded-[10px] bg-[#F36621] text-white hover:bg-[#DC5414] disabled:opacity-50 transition-colors cursor-pointer shrink-0"
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setLanguage((l) => (l === "hi" ? "en" : "hi"))}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                      language === "hi"
+                        ? "bg-[#F36621] text-white"
+                        : "bg-white/10 text-white/85 hover:bg-white/20"
+                    }`}
+                    title="Switch between English and Hindi/Hinglish"
+                    aria-label="Toggle FlowBot language"
+                  >
+                    {language === "hi" ? "हिंदी" : "EN"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleToggleVoice}
+                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                      voiceEnabled
+                        ? "bg-white/15 text-[#F36621]"
+                        : "text-white/75 hover:text-white hover:bg-white/10"
+                    }`}
+                    title={voiceEnabled ? "Mute FlowBot voice replies" : "Read FlowBot replies aloud"}
+                    aria-label={voiceEnabled ? "Mute voice replies" : "Enable voice replies"}
+                  >
+                    {voiceEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleReset}
+                    className="p-1.5 rounded-lg text-white/75 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                    title="Reset conversation"
+                    aria-label="Reset conversation"
+                  >
+                    <RefreshCcw size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCloseChat}
+                    className="p-1.5 rounded-lg text-white/75 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                    aria-label="Close KIET FlowBot"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+              </div>
+
+              {/* CO-PILOT SUPERPOWERS BAR (Tour · Voice · X-Ray · Auto-Demo) */}
+              <div className="px-3 py-2 bg-[#01263A] border-b border-white/10 grid grid-cols-4 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => launchTour(false)}
+                  className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-white/10 hover:bg-[#F36621] text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                  title="Interactive step-by-step guided tour"
+                >
+                  <Compass size={12} aria-hidden="true" /> Tour
+                </button>
+                <button
+                  type="button"
+                  onClick={launchVoiceCoPilot}
+                  className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-white/10 hover:bg-[#F36621] text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                  title="Hands-free Voice Co-Pilot mode"
+                >
+                  <AudioLines size={12} aria-hidden="true" /> Voice
+                </button>
+                <button
+                  type="button"
+                  onClick={launchXRay}
+                  className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-white/10 hover:bg-[#F36621] text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                  title="Click any element on screen to explain it"
+                >
+                  <ScanSearch size={12} aria-hidden="true" /> X-Ray
+                </button>
+                <button
+                  type="button"
+                  onClick={() => launchTour(true)}
+                  className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-[#F36621]/90 hover:bg-[#F36621] text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                  title="Presentation Auto-Pilot Showcase (Ctrl+Shift+D)"
+                >
+                  <PlayCircle size={12} aria-hidden="true" /> Demo
+                </button>
+              </div>
+
+              {/* MESSAGES */}
+              <div
+                className="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar bg-[var(--bg-primary)]"
+                aria-live="polite"
               >
-                <Send size={16} />
-              </button>
-            </form>
-          </Motion.div>
-        )}
-      </AnimatePresence>
-    </div>
+                {messages.map((msg, index) => (
+                  <Motion.div
+                    key={index}
+                    variants={messageEntrance}
+                    initial="initial"
+                    animate="animate"
+                    className={`flex ${msg.sender === "user" ? "justify-end" : "justify-start"}`}
+                  >
+                    <div
+                      className={`flex gap-2 max-w-[90%] ${
+                        msg.sender === "user" ? "flex-row-reverse" : "flex-row"
+                      }`}
+                    >
+                      {msg.sender === "user" ? (
+                        <div className="w-7 h-7 rounded-lg bg-[#F36621] text-white flex items-center justify-center shrink-0 mt-0.5">
+                          <User size={14} />
+                        </div>
+                      ) : (
+                        <div className="w-8 h-8 rounded-lg bg-[#02324D]/10 dark:bg-white/10 flex items-center justify-center shrink-0 mt-0.5">
+                          <FlowBotAvatar
+                            mood={msg.escalated ? "empathetic" : "idle"}
+                            size="sm"
+                            trackCursor={false}
+                            className="w-7 h-7"
+                          />
+                        </div>
+                      )}
+
+                      <div className="space-y-2 min-w-0">
+                        {msg.escalated && (
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/12 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-[11px] font-medium">
+                            <HeartHandshake size={12} aria-hidden="true" />
+                            Human department support available
+                          </div>
+                        )}
+
+                        <div
+                          className={`px-3.5 py-2.5 rounded-2xl text-sm leading-relaxed whitespace-pre-line break-words ${
+                            msg.sender === "user"
+                              ? "bg-[#F36621] text-white rounded-tr-sm"
+                              : "bg-[var(--surface-card)] text-[var(--text-primary)] border border-[var(--border-color)] rounded-tl-sm shadow-xs"
+                          }`}
+                        >
+                          {renderFormattedText(msg.text)}
+                        </div>
+
+                        {/* SOURCE REFERENCES */}
+                        {Array.isArray(msg.sources) && msg.sources.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            {msg.sources.map((src, i) => {
+                              const label =
+                                typeof src === "string" ? src : src?.label || "";
+                              if (!label) return null;
+                              return (
+                                <span
+                                  key={i}
+                                  className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-[var(--surface-card)] border border-[var(--border-color)] text-[var(--text-secondary)]"
+                                >
+                                  <BookOpen
+                                    size={10}
+                                    className="text-[#02324D] dark:text-[#F36621]"
+                                    aria-hidden="true"
+                                  />
+                                  {label}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {/* CLICKABLE WORKFLOW ACTIONS */}
+                        {Array.isArray(msg.actions) && msg.actions.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {msg.actions.map((action, i) => (
+                              <button
+                                key={i}
+                                type="button"
+                                onClick={() => handleActionClick(action)}
+                                className="inline-flex items-center gap-1 text-xs py-1.5 px-3 rounded-lg bg-[#02324D] text-white hover:bg-[#0A4668] transition-colors font-medium cursor-pointer"
+                              >
+                                {action.label}
+                                <ArrowUpRight size={13} aria-hidden="true" />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* SUGGESTED FOLLOW-UP OPTIONS */}
+                        {Array.isArray(msg.options) && msg.options.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {msg.options.map((opt, i) => (
+                              <button
+                                key={i}
+                                type="button"
+                                onClick={() => handleSend(opt.value)}
+                                className="text-xs py-1 px-2.5 rounded-full bg-[var(--surface-card)] border border-[var(--border-color)] text-[var(--text-primary)] hover:border-[#F36621] hover:text-[#F36621] transition-colors font-medium cursor-pointer"
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </Motion.div>
+                ))}
+
+                {loading && (
+                  <div className="flex justify-start" aria-label="KIET FlowBot is thinking">
+                    <div className="bg-[var(--surface-card)] border border-[var(--border-color)] px-3.5 py-2.5 rounded-2xl rounded-tl-sm flex items-center gap-2">
+                      <span className="w-1.5 h-1.5 bg-[#F36621] rounded-full animate-bounce" />
+                      <span className="w-1.5 h-1.5 bg-[#F36621] rounded-full animate-bounce [animation-delay:0.15s]" />
+                      <span className="w-1.5 h-1.5 bg-[#F36621] rounded-full animate-bounce [animation-delay:0.3s]" />
+                    </div>
+                  </div>
+                )}
+                <div ref={messagesEndRef} />
+              </div>
+
+              {/* INPUT */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSend();
+                }}
+                className="p-3 bg-[var(--surface-card)] border-t border-[var(--border-color)] flex gap-2"
+              >
+                <input
+                  type="text"
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  maxLength={1000}
+                  placeholder={
+                    listening
+                      ? "Listening… speak your question"
+                      : "Ask FlowBot or say 'I need a bonafide certificate'…"
+                  }
+                  aria-label="Ask KIET FlowBot"
+                  className="cf-input text-sm min-h-10 py-2"
+                />
+                {speechSupported && (
+                  <button
+                    type="button"
+                    onClick={handleToggleMic}
+                    disabled={loading}
+                    aria-label={listening ? "Stop voice input" : "Speak to KIET FlowBot"}
+                    title={listening ? "Stop listening" : "Voice input"}
+                    className={`px-3 rounded-[10px] border transition-colors cursor-pointer shrink-0 ${
+                      listening
+                        ? "bg-[#F36621] text-white border-[#F36621] animate-pulse"
+                        : "bg-[var(--bg-secondary)] text-[var(--text-secondary)] border-[var(--border-color)] hover:border-[#F36621] hover:text-[#F36621]"
+                    }`}
+                  >
+                    {listening ? <MicOff size={16} /> : <Mic size={16} />}
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={loading || !input.trim()}
+                  aria-label="Send message"
+                  className="px-3.5 rounded-[10px] bg-[#F36621] text-white hover:bg-[#DC5414] disabled:opacity-50 transition-colors cursor-pointer shrink-0"
+                >
+                  <Send size={16} />
+                </button>
+              </form>
+            </Motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </>
   );
 };
 

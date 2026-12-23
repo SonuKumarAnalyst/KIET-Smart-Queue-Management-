@@ -90,6 +90,15 @@ export default function AdminDashboard() {
     fetchLoadBalancing();
   }, []);
 
+  useEffect(() => {
+    const handleFlowBotTab = (e) => {
+      const targetTab = e?.detail?.tab;
+      if (targetTab) setActiveTab(targetTab);
+    };
+    window.addEventListener("campusflow-admin-navigate", handleFlowBotTab);
+    return () => window.removeEventListener("campusflow-admin-navigate", handleFlowBotTab);
+  }, []);
+
   const fetchLoadBalancing = async () => {
     try {
       setLoadBalancing(await getStaffLoadBalancing());
@@ -256,15 +265,19 @@ export default function AdminDashboard() {
             >
               {/* ==================== TAB: SERVICE DIRECTORY ==================== */}
               {activeTab === "services" && (
-                <ServiceManager mode="admin" departments={departments} />
+                <div data-tour="admin-services">
+                  <ServiceManager mode="admin" departments={departments} />
+                </div>
               )}
 
               {/* ==================== TAB: SERVICE INTELLIGENCE ==================== */}
               {activeTab === "intelligence" && (
-                <ServiceIntelligenceDashboard
-                  mode="admin"
-                  departments={departments}
-                />
+                <div data-tour="admin-intelligence">
+                  <ServiceIntelligenceDashboard
+                    mode="admin"
+                    departments={departments}
+                  />
+                </div>
               )}
 
               {/* ==================== TAB: ANALYTICS ==================== */}
@@ -283,7 +296,10 @@ export default function AdminDashboard() {
               {activeTab === "overview" && (
                 <div className="space-y-6">
                   {/* ENTERPRISE ADMIN CONTROL BANNER */}
-                  <section className="relative overflow-hidden rounded-3xl bg-[#01263A] text-white p-6 sm:p-7 shadow-[var(--shadow-lg)]">
+                  <section
+                    data-tour="admin-command"
+                    className="relative overflow-hidden rounded-3xl bg-[#01263A] text-white p-6 sm:p-7 shadow-[var(--shadow-lg)]"
+                  >
                     <div className="cf-ambient-mesh absolute inset-0 pointer-events-none" aria-hidden="true" />
                     <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
                       <div className="space-y-1.5">
@@ -733,7 +749,7 @@ export default function AdminDashboard() {
 
               {/* ==================== TAB: AUDIT LOGS ==================== */}
               {activeTab === "audit" && (
-                <div className="space-y-6">
+                <div data-tour="admin-audit" className="space-y-6">
                   <PageHeader
                     eyebrow="Governance"
                     title="Administrative Audit Logs"

@@ -12,7 +12,11 @@ import {
   Send,
   Lock,
   ArrowRightLeft,
+  Sparkles,
+  ListChecks,
 } from "lucide-react";
+import toast from "react-hot-toast";
+import api from "../../services/api";
 import { Button, Badge } from "../ui";
 import { EASE_STANDARD } from "../../lib/motion";
 import {
@@ -47,6 +51,40 @@ export default function RequestDetailDrawer({
   const [confirmingTransfer, setConfirmingTransfer] = useState(false);
   const [transferError, setTransferError] = useState("");
   const [transferring, setTransferring] = useState(false);
+
+  // Feature 3: Staff AI Reply Co-Pilot & Thread Summarizer
+  const [aiDrafting, setAiDrafting] = useState(false);
+  const [aiSummarizing, setAiSummarizing] = useState(false);
+  const [aiSummaryBullets, setAiSummaryBullets] = useState([]);
+
+  const handleStaffAiAssist = async (assistMode) => {
+    if (!request?._id) return;
+    try {
+      if (assistMode === "summary") setAiSummarizing(true);
+      else setAiDrafting(true);
+
+      const res = await api.post(
+        `/staff/support-requests/${request._id}/ai-assist`,
+        { mode: assistMode },
+        { timeout: 15000 }
+      );
+      const data = res?.data;
+      if (assistMode === "summary" && Array.isArray(data?.bullets)) {
+        setAiSummaryBullets(data.bullets);
+      } else if (data?.draftReply) {
+        setReply(data.draftReply);
+        if (data.suggestedStatus) {
+          setStatusOverride({ id: request._id, value: data.suggestedStatus });
+        }
+        toast.success("AI reply drafted! Review and click Save Update.");
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || "AI Assist unavailable right now.");
+    } finally {
+      setAiDrafting(false);
+      setAiSummarizing(false);
+    }
+  };
 
   const nextStatus =
     request && statusOverride.id === request._id
@@ -370,11 +408,57 @@ export default function RequestDetailDrawer({
                       </div>
 
                       <div>
-                        <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                          Staff Response / Remark
-                        </label>
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                          <label className="block text-xs font-semibold text-[var(--text-secondary)]">
+                            Staff Response / Remark
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleStaffAiAssist("summary")}
+                              disabled={aiSummarizing || aiDrafting}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-lg border border-[var(--border-color)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:border-[#02324D] transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              <ListChecks size={12} className="text-[#02324D] dark:text-sky-300" />
+                              {aiSummarizing ? "Summarizing…" : "Summarize Thread"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleStaffAiAssist("reply")}
+                              disabled={aiDrafting || aiSummarizing}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-[#F36621]/12 border border-[#F36621]/35 text-[#F36621] hover:bg-[#F36621] hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              <Sparkles size={12} />
+                              {aiDrafting ? "Drafting…" : "Draft Reply with AI"}
+                            </button>
+                          </div>
+                        </div>
+
+                        {aiSummaryBullets.length > 0 && (
+                          <div className="mb-2.5 rounded-xl border border-[#02324D]/20 dark:border-sky-400/25 bg-[var(--surface-card)] p-3 space-y-1">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-[#02324D] dark:text-sky-300 flex items-center gap-1">
+                                <Sparkles size={11} className="text-[#F36621]" />
+                                AI Thread Summary
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setAiSummaryBullets([])}
+                                className="text-[10px] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] cursor-pointer"
+                              >
+                                Dismiss
+                              </button>
+                            </div>
+                            <ul className="list-disc pl-4 space-y-1 text-xs text-[var(--text-secondary)]">
+                              {aiSummaryBullets.map((b, i) => (
+                                <li key={i}>{b}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
                         <textarea
-                          rows={3}
+                          rows={4}
                           maxLength={2000}
                           value={reply}
                           onChange={(e) => {

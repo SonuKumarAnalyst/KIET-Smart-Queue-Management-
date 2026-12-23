@@ -20,6 +20,7 @@ import {
   getSupportRequestById,
   getRoutingRecommendation,
 } from "../../services/support";
+import api from "../../services/api";
 import { socket } from "../../services/socket";
 import { Button, Badge, Card, CardHeader, EmptyState } from "../ui";
 import RequestDetailDrawer from "../support/RequestDetailDrawer";
@@ -113,7 +114,7 @@ export default function StudentHelpdesk({
     serviceId: prefillRequest?.serviceId || "",
     category: prefillRequest?.category || "other",
     subject: prefillRequest?.subject || "",
-    description: "",
+    description: prefillRequest?.description || "",
   });
   const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -121,7 +122,43 @@ export default function StudentHelpdesk({
   // Phase 7: Smart Department Routing State
   const [routingResult, setRoutingResult] = useState(null);
   const [routingLoading, setRoutingLoading] = useState(false);
-  const [selectedServiceName, setSelectedServiceName] = useState("");
+  const [draftingAI, setDraftingAI] = useState(false);
+  const [selectedServiceName, setSelectedServiceName] = useState(
+    prefillRequest?.serviceName || ""
+  );
+
+  const handleDraftWithAI = async () => {
+    const raw = `${requestForm.subject} ${requestForm.description}`.trim();
+    if (raw.length < 4) {
+      toast.error("Type a few words in Subject or Description first so FlowBot AI can draft it.");
+      return;
+    }
+    try {
+      setDraftingAI(true);
+      const res = await api.post("/chatbot/flowbot-draft", { text: raw }, { timeout: 15000 });
+      const draft = res?.data;
+      if (draft) {
+        setRequestForm((prev) => ({
+          ...prev,
+          departmentId: draft.departmentId || prev.departmentId,
+          serviceId: draft.serviceId || prev.serviceId,
+          category: draft.category || prev.category,
+          subject: draft.subject || prev.subject,
+          description: draft.description || prev.description,
+        }));
+        if (draft.serviceName) setSelectedServiceName(draft.serviceName);
+        toast.success(
+          draft.departmentName
+            ? `Drafted for ${draft.departmentName}!`
+            : "Request drafted cleanly by KIET FlowBot AI!"
+        );
+      }
+    } catch {
+      toast.error("Could not polish draft right now. Please try again.");
+    } finally {
+      setDraftingAI(false);
+    }
+  };
 
   useEffect(() => {
     if (!prefillRequest) return;
@@ -460,16 +497,27 @@ export default function StudentHelpdesk({
                 placeholder="Explain your issue clearly, including steps already tried and any relevant details…"
                 className="cf-input resize-none"
               />
-              <div className="mt-1 flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => runRoutingAnalysis(requestForm)}
-                  disabled={routingLoading}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#02324D] dark:text-sky-300 hover:text-[#F36621] transition-colors cursor-pointer"
-                >
-                  <Sparkles size={13} />
-                  {routingLoading ? "Analyzing best department…" : "Suggest Best Department"}
-                </button>
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => runRoutingAnalysis(requestForm)}
+                    disabled={routingLoading || draftingAI}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#02324D] dark:text-sky-300 hover:text-[#F36621] transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Compass size={13} />
+                    {routingLoading ? "Analyzing best department…" : "Suggest Best Department"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDraftWithAI}
+                    disabled={draftingAI || routingLoading}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F36621] hover:text-[#DC5414] transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Sparkles size={13} />
+                    {draftingAI ? "Drafting with FlowBot AI…" : "Polish & Draft with FlowBot AI"}
+                  </button>
+                </div>
                 <p className="text-[11px] text-[var(--text-tertiary)]">
                   {requestForm.description.length} / 2000
                 </p>

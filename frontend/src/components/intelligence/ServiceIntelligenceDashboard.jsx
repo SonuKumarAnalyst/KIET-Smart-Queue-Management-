@@ -23,8 +23,10 @@ import {
   ArrowRightLeft,
   Info,
   Building2,
+  Printer,
 } from "lucide-react";
 import toast from "react-hot-toast";
+import api from "../../services/api";
 import {
   getIntelligenceSummary,
   exportIntelligenceCsv,
@@ -82,6 +84,33 @@ export default function ServiceIntelligenceDashboard({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [exporting, setExporting] = useState(false);
+  const [briefing, setBriefing] = useState(null);
+  const [briefingLoading, setBriefingLoading] = useState(false);
+
+  const handleGenerateBriefing = async () => {
+    try {
+      setBriefingLoading(true);
+      const params = { range };
+      if (range === "custom" && startDate && endDate) {
+        params.startDate = startDate;
+        params.endDate = endDate;
+      }
+      if (mode === "admin" && departmentId !== "all") params.departmentId = departmentId;
+      if (status !== "all") params.status = status;
+      if (category !== "all") params.category = category;
+
+      const endpoint =
+        mode === "admin"
+          ? "/admin/intelligence/ai-briefing"
+          : "/staff/intelligence/ai-briefing";
+      const res = await api.post(endpoint, {}, { params, timeout: 20000 });
+      setBriefing(res.data);
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Unable to generate AI Executive Briefing.");
+    } finally {
+      setBriefingLoading(false);
+    }
+  };
 
   const buildQueryParams = useCallback(() => {
     const params = { range, status, category };
@@ -177,6 +206,13 @@ export default function ServiceIntelligenceDashboard({
             </Button>
             <Button
               size="sm"
+              variant="secondary"
+              onClick={() => window.print()}
+            >
+              <Printer size={14} /> Print / PDF
+            </Button>
+            <Button
+              size="sm"
               variant="primary"
               onClick={handleExport}
               loading={exporting}
@@ -186,6 +222,58 @@ export default function ServiceIntelligenceDashboard({
           </div>
         }
       />
+
+      {/* FEATURE 4: AI EXECUTIVE BRIEFING CARD */}
+      <section className="relative overflow-hidden rounded-2xl bg-[#01263A] text-white p-5 sm:p-6 shadow-[var(--shadow-md)]">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-[11px] font-bold uppercase tracking-widest text-[#FF8A4C] flex items-center gap-1.5">
+              <Sparkles size={13} /> KIET FlowBot · AI Executive Briefing
+            </p>
+            <h3 className="font-display text-base sm:text-lg font-extrabold text-white">
+              {briefing?.headline || "Turn Live Campus Metrics Into an Executive Summary"}
+            </h3>
+            {!briefing && (
+              <p className="text-xs text-white/75">
+                Analyze current MongoDB request volumes, resolution times, bottlenecks, and 7-day forecasts in one click.
+              </p>
+            )}
+          </div>
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={handleGenerateBriefing}
+            loading={briefingLoading}
+            className="shrink-0"
+          >
+            <Sparkles size={14} />
+            {briefing ? "Regenerate Briefing" : "Generate AI Briefing"}
+          </Button>
+        </div>
+
+        {briefing && (
+          <div className="mt-4 pt-4 border-t border-white/12 space-y-3">
+            <ul className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs text-white/88">
+              {(briefing.bullets || []).map((b, idx) => (
+                <li
+                  key={idx}
+                  className="rounded-xl bg-white/8 border border-white/10 px-3.5 py-2.5 leading-relaxed"
+                >
+                  {b}
+                </li>
+              ))}
+            </ul>
+            {briefing.topPriority && (
+              <div className="rounded-xl bg-[#F36621]/20 border border-[#F36621]/45 px-4 py-2.5 text-xs text-white flex items-start gap-2">
+                <Sparkles size={14} className="text-[#FF8A4C] shrink-0 mt-0.5" />
+                <span>
+                  <strong>Recommended Priority:</strong> {briefing.topPriority}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
 
       {/* FILTER BAR */}
       <Card className="p-4">

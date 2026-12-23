@@ -1,6 +1,8 @@
 import mongoose from "mongoose";
 import jwt from "jsonwebtoken";
 import Department from "../models/Department.js";
+import Queue from "../models/Queue.js";
+import Ticket from "../models/Ticket.js";
 import User from "../models/User.js";
 import AuditLog from "../models/AuditLog.js";
 import { io } from "../server.js";
@@ -733,5 +735,93 @@ export const getServiceAvailabilityHistory = async (req, res) => {
   } catch (error) {
     console.error("Get availability history error:", error);
     res.status(500).json({ message: "Unable to load availability history" });
+  }
+};
+
+/* ======================================================
+   PUBLIC TV / KIOSK DISPLAY BOARD (PRIVACY-SAFE, ZERO PII)
+====================================================== */
+export const getPublicDisplayBoard = async (req, res) => {
+  try {
+    // Use demo scope automatically when DEMO_MODE is active and no non-demo token is forced
+    const useDemo = isDemoModeEnabled() ? true : resolveOptionalDemoFlag(req);
+    const demoFilter = getDemoScopeFilter(useDemo);
+
+    const departments = await Department.find({ isActive: true, ...demoFilter })
+      .select("_id name description services")
+      .sort({ name: 1 });
+
+    const deptIds = departments.map((d) => d._id);
+    const queues = await Queue.find({ department: { $in: deptIds } }).lean();
+    const queueByDept = new Map(queues.map((q) => [q.department.toString(), q]));
+
+    const queueIds = queues.map((q) => q._id);
+    const activeTickets = await Ticket.find({
+      queue: { $in: queueIds },
+      status: { $in: ["serving", "waiting", "hold"] },
+    })
+      .select("queue ticketNumber status priority calledAt joinedAt")
+      .sort({ priority: -1, joinedAt: 1 })
+      .lean();
+
+    const ticketsByQueue = new Map();
+    for (const t of activeTickets) {
+      const qId = t.queue.toString();
+      if (!ticketsByQueue.has(qId)) ticketsByQueue.set(qId, []);
+      ticketsByQueue.get(qId).push(t);
+    }
+
+    const counters = departments.map((dept) => {
+      const q = queueByDept.get(dept._id.toString());
+      const qTickets = q ? ticketsByQueue.get(q._id.toString()) || [] : [];
+      const serving = qTickets
+        .filter((t) => t.status === "serving")
+        .map((t) => ({ ticketNumber: t.ticketNumber, priority: t.priority }));
+      const waitingList = qTickets
+        .filter((t) => t.status === "waiting")
+        .slice(0, 3)
+        .map((t) => t.ticketNumber);
+      const waitingCount = qTickets.filter((t) => t.status === "waiting").length;
+
+      const services = (dept.services || [])
+        .filter((s) => s.isActive !== false)
+        .map((s) => {
+          const live = resolveEffectiveAvailability(s);
+          return {
+            name: s.name,
+            status: live.status,
+            note: live.operationalNote || "",
+          };
+        });
+
+      return {
+        departmentId: dept._id.toString(),
+        departmentName: dept.name,
+        isOpen: q ? q.isOpen !== false : true,
+        isPaused: q ? Boolean(q.isPaused) : false,
+        avgServiceTime: q?.averageServiceTime || 5,
+        serving,
+        nextUp: waitingList,
+        waitingCount,
+        services,
+      };
+    });
+
+    const totalServing = counters.reduce((acc, c) => acc + c.serving.length, 0);
+    const totalWaiting = counters.reduce((acc, c) => acc + c.waitingCount, 0);
+
+    res.json({
+      updatedAt: new Date().toISOString(),
+      campus: "KIET Deemed to be University, Ghaziabad",
+      summary: {
+        activeDepartments: counters.length,
+        totalServing,
+        totalWaiting,
+      },
+      counters,
+    });
+  } catch (error) {
+    console.error("Public display board error:", error);
+    res.status(500).json({ message: "Unable to load display board data" });
   }
 };

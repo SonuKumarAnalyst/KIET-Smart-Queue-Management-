@@ -31,6 +31,7 @@ export default function Navbar() {
 
   const navItems = [
     { name: "Overview", path: "/" },
+    { name: "Live Display", path: "/display" },
     { name: "About", path: "/about" },
   ];
 
