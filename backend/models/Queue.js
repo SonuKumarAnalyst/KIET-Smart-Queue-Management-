@@ -48,6 +48,17 @@ emergencyReason: {
   default: "",
 },
 
+    isDemo: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    demoKey: {
+      type: String,
+      default: null,
+      sparse: true,
+    },
+
   },
   { timestamps: true }
 );

@@ -1,8 +1,33 @@
-import { useEffect, useState } from "react";
-import { CheckCircle, ChevronDown, ExternalLink, HelpCircle, Search } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  CheckCircle2,
+  ChevronDown,
+  ExternalLink,
+  HelpCircle,
+  Search,
+  Send,
+  FileText,
+  ArrowUpRight,
+  MessageSquare,
+  Sparkles,
+  Compass,
+  AlertCircle,
+} from "lucide-react";
 import toast from "react-hot-toast";
-import { createSupportRequest, getMySupportRequests } from "../../services/support";
+import {
+  createSupportRequest,
+  getMySupportRequests,
+  getSupportRequestById,
+  getRoutingRecommendation,
+} from "../../services/support";
 import { socket } from "../../services/socket";
+import { Button, Badge, Card, CardHeader, EmptyState } from "../ui";
+import RequestDetailDrawer from "../support/RequestDetailDrawer";
+import {
+  CATEGORY_LABELS,
+  REQUEST_STATUS_META,
+} from "../../lib/supportConstants";
+import { AVAILABILITY_META } from "../../lib/availabilityConstants";
 
 const HELP_TOPICS = [
   {
@@ -63,185 +88,818 @@ const HELP_TOPICS = [
   },
 ];
 
-export default function StudentHelpdesk({ departments, onJoinDepartment }) {
-  const [query, setQuery] = useState("");
+export default function StudentHelpdesk({
+  departments,
+  onJoinDepartment,
+  prefillRequest = null,
+  onPrefillConsumed,
+}) {
+  const [guideQuery, setGuideQuery] = useState("");
   const [expandedId, setExpandedId] = useState(HELP_TOPICS[0].id);
-  const [resolved, setResolved] = useState([]);
+  const [resolvedGuides, setResolvedGuides] = useState([]);
+
+  // Service Requests State
   const [requests, setRequests] = useState([]);
-  const [showRequestForm, setShowRequestForm] = useState(false);
-  const [requestForm, setRequestForm] = useState({ departmentId: "", category: "other", subject: "", description: "" });
+  const [loadingRequests, setLoadingRequests] = useState(true);
+  const [reqSearch, setReqSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [deptFilter, setDeptFilter] = useState("all");
+  const [selectedRequest, setSelectedRequest] = useState(null);
+
+  // Create Request Form
+  const [showRequestForm, setShowRequestForm] = useState(Boolean(prefillRequest));
+  const [requestForm, setRequestForm] = useState({
+    departmentId: prefillRequest?.departmentId || "",
+    serviceId: prefillRequest?.serviceId || "",
+    category: prefillRequest?.category || "other",
+    subject: prefillRequest?.subject || "",
+    description: "",
+  });
+  const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => {
-    getMySupportRequests().then(setRequests).catch(() => {});
+  // Phase 7: Smart Department Routing State
+  const [routingResult, setRoutingResult] = useState(null);
+  const [routingLoading, setRoutingLoading] = useState(false);
+  const [selectedServiceName, setSelectedServiceName] = useState("");
 
-    const handleSupportUpdate = async () => {
-      setRequests(await getMySupportRequests());
-      toast.success("Your department replied to a support request.");
+  useEffect(() => {
+    if (!prefillRequest) return;
+    onPrefillConsumed?.();
+  }, [prefillRequest, onPrefillConsumed]);
+
+  const loadRequests = useCallback(async () => {
+    try {
+      const data = await getMySupportRequests();
+      setRequests(data);
+    } catch {
+      toast.error("Unable to load your service requests.");
+    } finally {
+      setLoadingRequests(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadRequests();
+  }, [loadRequests]);
+
+  useEffect(() => {
+    const handleSupportUpdate = async (payload) => {
+      await loadRequests();
+      if (selectedRequest && payload?.requestId === selectedRequest._id) {
+        try {
+          setSelectedRequest(await getSupportRequestById(selectedRequest._id));
+        } catch {
+          // Ignore refresh error
+        }
+      }
+      toast.success(
+        payload?.referenceId
+          ? `Update on request ${payload.referenceId}`
+          : "Your department replied to a service request."
+      );
+    };
+
+    const handleSupportTransferred = async (payload) => {
+      await loadRequests();
+      if (selectedRequest && payload?.requestId === selectedRequest._id) {
+        try {
+          setSelectedRequest(await getSupportRequestById(selectedRequest._id));
+        } catch {
+          // Ignore refresh error
+        }
+      }
+      toast.success(
+        payload?.referenceId && payload?.toDepartmentName
+          ? `Request ${payload.referenceId} transferred to ${payload.toDepartmentName}.`
+          : "Your service request has been transferred to another department."
+      );
     };
 
     socket.on("support_request_updated", handleSupportUpdate);
-    return () => socket.off("support_request_updated", handleSupportUpdate);
+    socket.on("support_request_transferred", handleSupportTransferred);
+    return () => {
+      socket.off("support_request_updated", handleSupportUpdate);
+      socket.off("support_request_transferred", handleSupportTransferred);
+    };
+  }, [loadRequests, selectedRequest]);
+
+  // Debounced smart routing analysis as the student types subject/description
+  const runRoutingAnalysis = useCallback(async (payload) => {
+    const combinedLen =
+      (payload.subject || "").trim().length +
+      (payload.description || "").trim().length;
+    if (combinedLen < 12 && (!payload.category || payload.category === "other")) {
+      setRoutingResult(null);
+      return;
+    }
+    try {
+      setRoutingLoading(true);
+      const data = await getRoutingRecommendation({
+        subject: payload.subject,
+        description: payload.description,
+        category: payload.category,
+      });
+      setRoutingResult(data);
+    } catch {
+      // Fail silently — manual department selection remains available
+    } finally {
+      setRoutingLoading(false);
+    }
   }, []);
 
+  useEffect(() => {
+    if (!showRequestForm) return;
+    const { subject, description, category } = requestForm;
+    const timer = setTimeout(() => {
+      runRoutingAnalysis({ subject, description, category });
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [
+    showRequestForm,
+    requestForm,
+    runRoutingAnalysis,
+  ]);
+
+  const applyRoutingCandidate = (candidate) => {
+    if (!candidate?.departmentId) return;
+    setRequestForm((current) => ({
+      ...current,
+      departmentId: candidate.departmentId,
+      serviceId: candidate.serviceId || "",
+      category:
+        candidate.supportCategory && candidate.supportCategory !== "other"
+          ? candidate.supportCategory
+          : current.category,
+    }));
+    setSelectedServiceName(candidate.serviceName || "");
+    setFormError("");
+    toast.success(
+      candidate.serviceName
+        ? `Selected ${candidate.departmentName} · ${candidate.serviceName}`
+        : `Selected ${candidate.departmentName}`
+    );
+  };
+
+  const openDetails = async (reqItem) => {
+    setSelectedRequest(reqItem);
+    try {
+      const fresh = await getSupportRequestById(reqItem._id);
+      setSelectedRequest(fresh);
+    } catch {
+      // Keep cached item if detail fetch fails
+    }
+  };
+
   const updateRequestField = (event) => {
-    setRequestForm((current) => ({ ...current, [event.target.name]: event.target.value }));
+    const { name, value } = event.target;
+    setRequestForm((current) => ({
+      ...current,
+      [name]: value,
+      ...(name === "departmentId" ? { serviceId: "" } : {}),
+    }));
+    if (name === "departmentId") setSelectedServiceName("");
+    if (formError) setFormError("");
   };
 
   const handleSubmitRequest = async (event) => {
     event.preventDefault();
-    if (!requestForm.departmentId || !requestForm.subject.trim() || !requestForm.description.trim()) return;
+    if (!requestForm.departmentId) {
+      setFormError("Please select an active department.");
+      return;
+    }
+    if (requestForm.subject.trim().length < 3) {
+      setFormError("Subject must be at least 3 characters.");
+      return;
+    }
+    if (requestForm.description.trim().length < 10) {
+      setFormError("Please provide at least 10 characters in your description.");
+      return;
+    }
 
     try {
       setSubmitting(true);
-      await createSupportRequest(requestForm);
-      setRequests(await getMySupportRequests());
-      setRequestForm({ departmentId: "", category: "other", subject: "", description: "" });
+      const res = await createSupportRequest(requestForm);
+      await loadRequests();
+      setRequestForm({
+        departmentId: "",
+        serviceId: "",
+        category: "other",
+        subject: "",
+        description: "",
+      });
+      setSelectedServiceName("");
+      setRoutingResult(null);
       setShowRequestForm(false);
-      toast.success("Your problem was sent to the department.");
+      toast.success(
+        res?.request?.referenceId
+          ? `Request ${res.request.referenceId} submitted successfully.`
+          : "Service request submitted successfully."
+      );
     } catch (error) {
-      toast.error(error.response?.data?.message || "Could not send your request");
+      const msg = error.response?.data?.message || "Could not submit your request.";
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
   };
 
   const openRequestFor = (departmentName = "") => {
-    const department = departments.find((item) => item.name.toLowerCase().includes(departmentName.toLowerCase()));
+    const department = departments.find((item) =>
+      item.name.toLowerCase().includes(departmentName.toLowerCase())
+    );
     setRequestForm((current) => ({ ...current, departmentId: department?._id || "" }));
+    setFormError("");
     setShowRequestForm(true);
   };
 
-  const statusStyles = {
-    open: "text-blue-300 bg-blue-500/10",
-    "in-progress": "text-amber-300 bg-amber-500/10",
-    resolved: "text-emerald-300 bg-emerald-500/10",
-    "visit-required": "text-red-300 bg-red-500/10",
-    closed: "text-slate-300 bg-white/10",
-  };
+  const filteredRequests = useMemo(() => {
+    const q = reqSearch.trim().toLowerCase();
+    return requests.filter((r) => {
+      if (statusFilter !== "all" && r.status !== statusFilter) return false;
+      if (deptFilter !== "all" && r.department?._id !== deptFilter) return false;
+      if (!q) return true;
+      return (
+        (r.referenceId || "").toLowerCase().includes(q) ||
+        (r.subject || "").toLowerCase().includes(q) ||
+        (r.description || "").toLowerCase().includes(q)
+      );
+    });
+  }, [requests, reqSearch, statusFilter, deptFilter]);
 
   const visibleTopics = HELP_TOPICS.filter((topic) => {
     const text = `${topic.title} ${topic.category} ${topic.summary}`.toLowerCase();
-    return text.includes(query.toLowerCase().trim());
+    return text.includes(guideQuery.toLowerCase().trim());
   });
 
   const markResolved = (id) => {
-    setResolved((current) => current.includes(id) ? current : [...current, id]);
+    setResolvedGuides((current) => (current.includes(id) ? current : [...current, id]));
   };
 
   return (
-    <div className="animate-fade-in space-y-8">
-      <div className="nebula-card p-8 md:p-10 border-cyan-500/20 bg-cyan-500/5">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
-          <div>
-            <div className="flex items-center gap-3 mb-3">
-              <div className="p-3 rounded-2xl bg-cyan-500/10 text-cyan-400"><HelpCircle size={24} /></div>
-              <p className="text-xs font-black uppercase tracking-[0.25em] text-cyan-400">Student Self-Service</p>
+    <div className="space-y-6">
+      {/* HERO BANNER */}
+      <Card className="p-6 sm:p-7">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="max-w-2xl">
+            <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-[#F36621] mb-1.5">
+              <HelpCircle size={14} /> Service Request Tracking &amp; Self-Service
             </div>
-            <h2 className="text-3xl font-black text-white tracking-tight">Solve it before you visit</h2>
-            <p className="text-slate-400 mt-2 max-w-2xl">Find a quick solution or send your problem directly to the concerned department. Staff can solve it remotely or tell you when an in-person visit is required.</p>
+            <h2 className="font-display text-xl sm:text-2xl font-bold text-[var(--text-primary)]">
+              Submit, track, and resolve campus requests
+            </h2>
+            <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
+              Every request receives a unique CampusFlow reference ID (e.g.{" "}
+              <span className="font-mono font-semibold text-[var(--text-primary)]">
+                CF-2026-000001
+              </span>
+              ) with live status updates and full response history.
+            </p>
           </div>
-          <div className="relative w-full md:w-80">
-            <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" />
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search a student problem..." className="input-field w-full pl-11" />
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <Button variant="primary" onClick={() => openRequestFor()}>
+              <Send size={15} /> New Service Request
+            </Button>
           </div>
-          <button onClick={() => openRequestFor()} className="rounded-xl bg-cyan-500 px-5 py-3 text-sm font-black text-slate-950 hover:bg-cyan-300 transition-colors">Report a problem</button>
         </div>
-      </div>
+      </Card>
 
+      {/* CREATE REQUEST FORM */}
       {showRequestForm && (
-        <form onSubmit={handleSubmitRequest} className="nebula-card p-6 md:p-8 border-cyan-500/30 space-y-5">
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <h3 className="text-xl font-black text-white">Send a problem to staff</h3>
-              <p className="text-sm text-slate-400 mt-1">Include enough detail so the department can help without asking you to visit.</p>
-            </div>
-            <button type="button" onClick={() => setShowRequestForm(false)} className="text-slate-400 hover:text-white">Cancel</button>
-          </div>
-          <div className="grid md:grid-cols-2 gap-4">
-            <select name="departmentId" value={requestForm.departmentId} onChange={updateRequestField} required className="input-field">
-              <option value="">Select concerned department</option>
-              {departments.map((department) => <option key={department._id} value={department._id}>{department.name}</option>)}
-            </select>
-            <select name="category" value={requestForm.category} onChange={updateRequestField} className="input-field">
-              <option value="other">Other problem</option>
-              <option value="term-registration">Term registration</option>
-              <option value="college-email">College email</option>
-              <option value="erp">ERP</option>
-              <option value="documents">Documents</option>
-            </select>
-          </div>
-          <input name="subject" value={requestForm.subject} onChange={updateRequestField} maxLength={120} required placeholder="Short subject, e.g. Term registration is blocked" className="input-field w-full" />
-          <textarea name="description" value={requestForm.description} onChange={updateRequestField} maxLength={2000} required rows={5} placeholder="Explain what happened, what you tried, and any error message..." className="input-field w-full resize-none" />
-          <div className="flex justify-end"><button disabled={submitting} className="rounded-xl bg-cyan-500 px-6 py-3 font-black text-slate-950 disabled:opacity-50">{submitting ? "Sending..." : "Send to department"}</button></div>
-        </form>
-      )}
-
-      {requests.length > 0 && (
-        <section className="space-y-4">
-          <h3 className="text-xs font-black uppercase tracking-widest text-slate-500">My support requests</h3>
-          {requests.map((request) => (
-            <div key={request._id} className="nebula-card p-5 border-white/10">
-              <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
-                <div><h4 className="font-black text-white">{request.subject}</h4><p className="text-xs text-slate-500 mt-1">{request.department?.name} · {new Date(request.createdAt).toLocaleString()}</p></div>
-                <span className={`rounded-full px-3 py-1 text-[10px] font-black uppercase tracking-widest ${statusStyles[request.status] || statusStyles.open}`}>{request.status.replace("-", " ")}</span>
+        <Card className="p-6 border-[#F36621]/40">
+          <form onSubmit={handleSubmitRequest} className="space-y-4" noValidate>
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h3 className="font-display text-base font-bold text-[var(--text-primary)]">
+                  Create a Service Request
+                </h3>
+                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                  Your request will be routed directly to the selected department&apos;s staff workspace.
+                </p>
               </div>
-              <p className="text-sm text-slate-300 mt-4">{request.description}</p>
-              {request.staffResponse && <div className="mt-4 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4 text-sm text-emerald-100"><strong>Department response:</strong> {request.staffResponse}</div>}
+              <Button variant="ghost" size="sm" onClick={() => setShowRequestForm(false)}>
+                Cancel
+              </Button>
             </div>
-          ))}
-        </section>
+
+            {formError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-4 py-2.5 text-xs font-medium text-[var(--status-danger)]"
+              >
+                {formError}
+              </div>
+            )}
+
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
+                  Department <span className="text-[var(--status-danger)]">*</span>
+                </label>
+                <select
+                  name="departmentId"
+                  value={requestForm.departmentId}
+                  onChange={updateRequestField}
+                  required
+                  className="cf-input"
+                >
+                  <option value="">Select active department…</option>
+                  {departments.map((department) => (
+                    <option key={department._id} value={department._id}>
+                      {department.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
+                  Category
+                </label>
+                <select
+                  name="category"
+                  value={requestForm.category}
+                  onChange={updateRequestField}
+                  className="cf-input"
+                >
+                  <option value="term-registration">Term Registration</option>
+                  <option value="college-email">College Email</option>
+                  <option value="erp">ERP</option>
+                  <option value="documents">Documents</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
+                Subject <span className="text-[var(--status-danger)]">*</span>
+              </label>
+              <input
+                name="subject"
+                value={requestForm.subject}
+                onChange={updateRequestField}
+                maxLength={120}
+                required
+                placeholder="e.g. Term registration hold on student ERP"
+                className="cf-input"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
+                Detailed Description <span className="text-[var(--status-danger)]">*</span>
+              </label>
+              <textarea
+                name="description"
+                value={requestForm.description}
+                onChange={updateRequestField}
+                maxLength={2000}
+                required
+                rows={4}
+                placeholder="Explain your issue clearly, including steps already tried and any relevant details…"
+                className="cf-input resize-none"
+              />
+              <div className="mt-1 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => runRoutingAnalysis(requestForm)}
+                  disabled={routingLoading}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#02324D] dark:text-sky-300 hover:text-[#F36621] transition-colors cursor-pointer"
+                >
+                  <Sparkles size={13} />
+                  {routingLoading ? "Analyzing best department…" : "Suggest Best Department"}
+                </button>
+                <p className="text-[11px] text-[var(--text-tertiary)]">
+                  {requestForm.description.length} / 2000
+                </p>
+              </div>
+            </div>
+
+            {/* PHASE 7: SMART DEPARTMENT ROUTING RECOMMENDATION */}
+            {routingResult && (
+              <div className="rounded-xl border border-[#02324D]/20 dark:border-sky-400/25 bg-[var(--surface-subtle)] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Compass size={15} className="text-[#F36621]" />
+                    <span className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
+                      Smart Department Routing
+                    </span>
+                  </div>
+                  {routingResult.recommended ? (
+                    <Badge
+                      tone={
+                        routingResult.confidence === "high" ? "success" : "orange"
+                      }
+                    >
+                      {routingResult.confidence === "high"
+                        ? "High Confidence Match"
+                        : "Suggested Match"}
+                    </Badge>
+                  ) : (
+                    <Badge tone="neutral">Manual Selection Needed</Badge>
+                  )}
+                </div>
+
+                {routingResult.recommended ? (
+                  <div className="rounded-xl border border-[var(--border-color)] bg-[var(--surface-card)] p-4 space-y-2.5">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-[var(--text-primary)]">
+                          {routingResult.recommended.departmentName}
+                          {routingResult.recommended.serviceName
+                            ? ` · ${routingResult.recommended.serviceName}`
+                            : ""}
+                        </p>
+                        {routingResult.recommended.shortDescription && (
+                          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                            {routingResult.recommended.shortDescription}
+                          </p>
+                        )}
+                      </div>
+                      <Badge
+                        tone={
+                          (
+                            AVAILABILITY_META[
+                              routingResult.recommended.liveAvailability?.status
+                            ] || AVAILABILITY_META["not-updated"]
+                          ).tone
+                        }
+                      >
+                        {
+                          (
+                            AVAILABILITY_META[
+                              routingResult.recommended.liveAvailability?.status
+                            ] || AVAILABILITY_META["not-updated"]
+                          ).label
+                        }
+                      </Badge>
+                    </div>
+
+                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                      {routingResult.recommended.explanation}
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={
+                          requestForm.departmentId ===
+                          routingResult.recommended.departmentId
+                            ? "secondary"
+                            : "primary"
+                        }
+                        onClick={() =>
+                          applyRoutingCandidate(routingResult.recommended)
+                        }
+                      >
+                        {requestForm.departmentId ===
+                        routingResult.recommended.departmentId
+                          ? "Recommendation Selected"
+                          : "Use Recommended Department"}
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-start gap-2.5 text-xs text-[var(--text-secondary)]">
+                    <AlertCircle size={15} className="text-amber-500 shrink-0 mt-0.5" />
+                    <p>{routingResult.message}</p>
+                  </div>
+                )}
+
+                {Array.isArray(routingResult.alternatives) &&
+                  routingResult.alternatives.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-tertiary)]">
+                        Other Relevant Options
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {routingResult.alternatives.map((alt, idx) => (
+                          <button
+                            key={`${alt.departmentId}-${alt.serviceId || idx}`}
+                            type="button"
+                            onClick={() => applyRoutingCandidate(alt)}
+                            className="text-xs px-3 py-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--surface-card)] text-[var(--text-primary)] hover:border-[#F36621] hover:text-[#F36621] transition-colors cursor-pointer"
+                          >
+                            {alt.departmentName}
+                            {alt.serviceName ? ` · ${alt.serviceName}` : ""}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+              </div>
+            )}
+
+            {/* SUBMISSION CONFIRMATION STRIP */}
+            {requestForm.departmentId && (
+              <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-primary)] px-4 py-2.5 text-xs text-[var(--text-secondary)] flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Routing to:{" "}
+                  <strong className="text-[var(--text-primary)]">
+                    {departments.find((d) => d._id === requestForm.departmentId)?.name ||
+                      "Selected Department"}
+                  </strong>
+                  {selectedServiceName ? ` (${selectedServiceName})` : ""}
+                </span>
+                <span className="text-[11px] text-[var(--text-tertiary)]">
+                  You can change the department manually above before submitting.
+                </span>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2.5">
+              <Button variant="secondary" onClick={() => setShowRequestForm(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" loading={submitting}>
+                Submit Request
+              </Button>
+            </div>
+          </form>
+        </Card>
       )}
 
-      <div className="grid gap-4">
-        {visibleTopics.map((topic) => {
-          const isExpanded = expandedId === topic.id;
-          return (
-            <div key={topic.id} className="nebula-card overflow-hidden border-white/10">
-              <button onClick={() => setExpandedId(isExpanded ? "" : topic.id)} className="w-full text-left p-6 flex items-center justify-between gap-4 hover:bg-white/5 transition-colors">
-                <div>
-                  <div className="flex flex-wrap items-center gap-3 mb-2">
-                    <h3 className="text-lg font-black text-white">{topic.title}</h3>
-                    <span className="text-[10px] font-black uppercase tracking-widest text-cyan-400 bg-cyan-500/10 px-2 py-1 rounded-full">{topic.category}</span>
-                  </div>
-                  <p className="text-sm text-slate-400">{topic.summary}</p>
-                </div>
-                <ChevronDown size={20} className={`shrink-0 text-slate-400 transition-transform ${isExpanded ? "rotate-180" : ""}`} />
-              </button>
-
-              {isExpanded && (
-                <div className="border-t border-white/10 p-6 grid lg:grid-cols-[1fr_260px] gap-8">
-                  <div>
-                    <p className="text-xs font-black uppercase tracking-widest text-slate-500 mb-4">Try these steps</p>
-                    <ol className="space-y-4">
-                      {topic.steps.map((step, index) => (
-                        <li key={step} className="flex gap-3 text-sm text-slate-300">
-                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-cyan-500/10 text-xs font-black text-cyan-400">{index + 1}</span>
-                          <span>{step}</span>
-                        </li>
-                      ))}
-                    </ol>
-                    <button onClick={() => markResolved(topic.id)} className="mt-6 inline-flex items-center gap-2 text-sm font-bold text-emerald-400 hover:text-emerald-300">
-                      <CheckCircle size={17} /> {resolved.includes(topic.id) ? "Marked as resolved" : "This solved my problem"}
-                    </button>
-                  </div>
-                  <aside className="rounded-2xl border border-white/10 bg-white/5 p-5 h-fit">
-                    <p className="text-xs font-black uppercase tracking-widest text-slate-500 mb-3">Keep ready</p>
-                    <ul className="space-y-2 mb-5">
-                      {topic.checklist.map((item) => <li key={item} className="text-sm text-slate-300">• {item}</li>)}
-                    </ul>
-                    <div className="space-y-2">
-                      <button onClick={() => openRequestFor(topic.department)} className="w-full rounded-xl bg-cyan-500/10 border border-cyan-500/30 px-4 py-3 text-sm font-bold text-cyan-300 hover:bg-cyan-500/20 transition-colors">Send problem to {topic.department}</button>
-                      <button onClick={() => onJoinDepartment(topic.department)} className="w-full text-xs font-bold text-slate-400 hover:text-white">Need to visit? Join queue <ExternalLink size={13} className="inline ml-1" /></button>
-                    </div>
-                  </aside>
-                </div>
-              )}
+      {/* MY SERVICE REQUESTS */}
+      <Card className="overflow-hidden">
+        <CardHeader
+          title={`My Service Requests (${filteredRequests.length})`}
+          description="Click any request to view full response history and activity timeline"
+          action={
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-full sm:w-52">
+                <Search
+                  size={14}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)] pointer-events-none"
+                />
+                <input
+                  value={reqSearch}
+                  onChange={(e) => setReqSearch(e.target.value)}
+                  placeholder="Search ID or subject…"
+                  className="cf-input !min-h-9 !py-1.5 !pl-8 text-xs"
+                />
+              </div>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                aria-label="Filter by status"
+                className="cf-input !w-auto !min-h-9 !py-1.5 text-xs"
+              >
+                <option value="all">All Statuses</option>
+                <option value="open">Open</option>
+                <option value="in-progress">In Progress</option>
+                <option value="visit-required">Visit Required</option>
+                <option value="resolved">Resolved</option>
+                <option value="closed">Closed</option>
+              </select>
+              <select
+                value={deptFilter}
+                onChange={(e) => setDeptFilter(e.target.value)}
+                aria-label="Filter by department"
+                className="cf-input !w-auto !min-h-9 !py-1.5 text-xs"
+              >
+                <option value="all">All Departments</option>
+                {departments.map((d) => (
+                  <option key={d._id} value={d._id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
             </div>
-          );
-        })}
-        {visibleTopics.length === 0 && <div className="nebula-card p-10 text-center text-slate-400">No matching help article found. Try “ERP”, “email”, or “registration”.</div>}
-      </div>
+          }
+        />
+
+        {loadingRequests ? (
+          <div className="p-8 text-center text-sm text-[var(--text-secondary)]">
+            Loading your service requests…
+          </div>
+        ) : filteredRequests.length === 0 ? (
+          <div className="p-8">
+            <EmptyState
+              icon={FileText}
+              title={
+                requests.length === 0
+                  ? "No service requests submitted yet"
+                  : "No requests match your filters"
+              }
+              description={
+                requests.length === 0
+                  ? "Submit a request to any active KIET department to track its progress here."
+                  : "Try clearing your search query or changing the status/department filter."
+              }
+              actionLabel={requests.length === 0 ? "Create First Request" : undefined}
+              onAction={requests.length === 0 ? () => openRequestFor() : undefined}
+              className="!border-0 !shadow-none"
+            />
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="cf-table">
+              <thead>
+                <tr>
+                  <th>Reference ID</th>
+                  <th>Subject</th>
+                  <th>Department</th>
+                  <th>Category</th>
+                  <th>Status</th>
+                  <th>Updated</th>
+                  <th className="text-right">Details</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredRequests.map((reqItem) => {
+                  const statusMeta =
+                    REQUEST_STATUS_META[reqItem.status] || REQUEST_STATUS_META.open;
+                  return (
+                    <tr
+                      key={reqItem._id}
+                      onClick={() => openDetails(reqItem)}
+                      className="cursor-pointer"
+                    >
+                      <td className="font-mono text-xs font-bold text-[#02324D] dark:text-sky-300 whitespace-nowrap">
+                        {reqItem.referenceId}
+                      </td>
+                      <td>
+                        <p className="font-semibold text-[var(--text-primary)] max-w-xs truncate">
+                          {reqItem.subject}
+                        </p>
+                        {reqItem.responses?.length > 0 && (
+                          <p className="text-[11px] text-[var(--text-secondary)] inline-flex items-center gap-1 mt-0.5">
+                            <MessageSquare size={11} className="text-[#F36621]" />
+                            {reqItem.responses.length}{" "}
+                            {reqItem.responses.length === 1 ? "response" : "responses"}
+                          </p>
+                        )}
+                      </td>
+                      <td className="text-xs font-medium">
+                        {reqItem.department?.name || "N/A"}
+                      </td>
+                      <td className="text-xs text-[var(--text-secondary)]">
+                        {CATEGORY_LABELS[reqItem.category] || reqItem.category}
+                      </td>
+                      <td>
+                        <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
+                      </td>
+                      <td className="text-xs text-[var(--text-secondary)] whitespace-nowrap">
+                        {new Date(
+                          reqItem.lastActivityAt || reqItem.updatedAt || reqItem.createdAt
+                        ).toLocaleDateString()}
+                      </td>
+                      <td className="text-right">
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#F36621]">
+                          Track <ArrowUpRight size={13} />
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      {/* GUIDED SELF-SERVICE TROUBLESHOOTING */}
+      <section className="space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+            Guided Self-Service Articles
+          </h3>
+          <div className="relative sm:w-64">
+            <Search
+              size={14}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)] pointer-events-none"
+            />
+            <input
+              value={guideQuery}
+              onChange={(event) => setGuideQuery(event.target.value)}
+              placeholder="Search help guides…"
+              className="cf-input !min-h-9 !py-1.5 !pl-8 text-xs"
+            />
+          </div>
+        </div>
+
+        {visibleTopics.length === 0 ? (
+          <EmptyState
+            icon={HelpCircle}
+            title="No matching help guide"
+            description="Try searching for ERP, email, documents, or registration—or submit a new service request."
+            actionLabel="New Service Request"
+            onAction={() => openRequestFor()}
+          />
+        ) : (
+          <div className="space-y-3">
+            {visibleTopics.map((topic) => {
+              const isExpanded = expandedId === topic.id;
+              return (
+                <Card key={topic.id} className="overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setExpandedId(isExpanded ? "" : topic.id)}
+                    aria-expanded={isExpanded}
+                    className="w-full text-left px-6 py-4 flex items-center justify-between gap-4 hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+                  >
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <h4 className="font-display text-base font-bold text-[var(--text-primary)]">
+                          {topic.title}
+                        </h4>
+                        <Badge tone="navy">{topic.category}</Badge>
+                      </div>
+                      <p className="text-sm text-[var(--text-secondary)] mt-1">
+                        {topic.summary}
+                      </p>
+                    </div>
+                    <ChevronDown
+                      size={18}
+                      className={`shrink-0 text-[var(--text-secondary)] transition-transform duration-200 ${
+                        isExpanded ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+
+                  {isExpanded && (
+                    <div className="border-t border-[var(--border-color)] px-6 py-5 grid lg:grid-cols-[1fr_260px] gap-6 bg-[var(--surface-subtle)]">
+                      <div>
+                        <p className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-3">
+                          Recommended steps
+                        </p>
+                        <ol className="space-y-3">
+                          {topic.steps.map((step, index) => (
+                            <li
+                              key={step}
+                              className="flex gap-3 text-sm text-[var(--text-primary)]"
+                            >
+                              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#02324D] text-white text-xs font-bold">
+                                {index + 1}
+                              </span>
+                              <span>{step}</span>
+                            </li>
+                          ))}
+                        </ol>
+                        <button
+                          type="button"
+                          onClick={() => markResolved(topic.id)}
+                          className="mt-5 inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--status-success)] hover:underline cursor-pointer"
+                        >
+                          <CheckCircle2 size={16} />
+                          {resolvedGuides.includes(topic.id)
+                            ? "Marked as resolved"
+                            : "This solved my problem"}
+                        </button>
+                      </div>
+
+                      <aside className="rounded-xl border border-[var(--border-color)] bg-[var(--surface-card)] p-4 h-fit">
+                        <p className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-2.5">
+                          Keep ready
+                        </p>
+                        <ul className="space-y-1.5 mb-4 text-sm text-[var(--text-primary)]">
+                          {topic.checklist.map((item) => (
+                            <li key={item}>• {item}</li>
+                          ))}
+                        </ul>
+                        <div className="space-y-2">
+                          <Button
+                            variant="navy"
+                            size="sm"
+                            className="w-full"
+                            onClick={() => openRequestFor(topic.department)}
+                          >
+                            Submit Request to {topic.department}
+                          </Button>
+                          <button
+                            type="button"
+                            onClick={() => onJoinDepartment(topic.department)}
+                            className="w-full py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[#F36621] transition-colors cursor-pointer"
+                          >
+                            Need to visit? Join queue{" "}
+                            <ExternalLink size={12} className="inline ml-0.5" />
+                          </button>
+                        </div>
+                      </aside>
+                    </div>
+                  )}
+                </Card>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* REQUEST DETAIL DRAWER */}
+      <RequestDetailDrawer
+        request={selectedRequest}
+        onClose={() => setSelectedRequest(null)}
+        mode="student"
+        onRequestUpdated={(updated) => {
+          setSelectedRequest((prev) => ({
+            ...updated,
+            serviceDocumentRequirements: prev?.serviceDocumentRequirements || [],
+          }));
+          loadRequests();
+        }}
+      />
     </div>
   );
 }

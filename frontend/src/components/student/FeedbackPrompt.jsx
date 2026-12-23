@@ -1,7 +1,16 @@
-import React, { useState, useEffect } from 'react';
-import { socket } from '../../services/socket';
-import { Star, MessageSquare, X } from 'lucide-react';
-import api from '../../services/api';
+import { useState, useEffect } from "react";
+import { socket } from "../../services/socket";
+import { Star, CheckCircle2 } from "lucide-react";
+import api from "../../services/api";
+import { Modal, Button } from "../ui";
+
+const QUICK_OPTIONS = [
+  "Fast Service",
+  "Friendly Staff",
+  "Organized Process",
+  "Clear Guidance",
+  "Professional",
+];
 
 const FeedbackPrompt = () => {
   const [ticketData, setTicketData] = useState(null);
@@ -13,144 +22,153 @@ const FeedbackPrompt = () => {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    socket.on('show_feedback_prompt', (data) => {
+    const onPrompt = (data) => {
       setTicketData(data);
+      setOptions([]);
+      setComment("");
+      setRating(5);
       setSubmitted(false);
       setLoading(false);
       setError("");
-    });
-
-    return () => socket.off('show_feedback_prompt');
+    };
+    socket.on("show_feedback_prompt", onPrompt);
+    return () => socket.off("show_feedback_prompt", onPrompt);
   }, []);
 
   const handleToggleOption = (opt) => {
-    setOptions(prev => 
-      prev.includes(opt) ? prev.filter(item => item !== opt) : [...prev, opt]
+    setOptions((prev) =>
+      prev.includes(opt) ? prev.filter((item) => item !== opt) : [...prev, opt]
     );
   };
 
   const handleSubmit = async () => {
     if (!ticketData?.ticketId || options.length === 0 || loading) return;
-
     try {
       setLoading(true);
       setError("");
-      await api.post('/student/feedback', {
+      await api.post("/student/feedback", {
         ticketId: ticketData.ticketId,
         options,
         comment,
-        rating
+        rating,
       });
       setSubmitted(true);
-      setTimeout(() => setTicketData(null), 2000);
+      setTimeout(() => setTicketData(null), 1800);
     } catch (err) {
-      console.error("Feedback submission failed:", err);
-      setError(err.response?.data?.message || "Feedback could not be submitted. Please try again.");
+      setError(err.response?.data?.message || "Could not submit feedback. Please try again.");
     } finally {
       setLoading(false);
     }
   };
 
-  if (!ticketData) return null;
-
   return (
-    <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-      <div 
-        className="bg-[var(--bg-secondary)] border border-[var(--glass-border)] w-full max-w-md rounded-3xl overflow-hidden shadow-2xl"
-      >
-        {!submitted ? (
-          <div className="p-8">
-            <div className="flex justify-between items-start mb-6">
-              <div className="p-3 bg-yellow-500/10 rounded-2xl text-yellow-500">
-                <Star size={24} fill="currentColor"/>
-              </div>
-              <button onClick={() => setTicketData(null)} className="p-2 hover:bg-white/5 rounded-full transition-colors opacity-50">
-                <X size={20}/>
-              </button>
-            </div>
-
-            <h2 className="text-2xl font-bold text-[var(--text-primary)] mb-2">How was your service?</h2>
-            <p className="text-[var(--text-secondary)] text-sm mb-8">
-              Ticket <span className="text-[var(--accent-primary)] font-bold">#{ticketData.ticketNumber}</span> at {ticketData.departmentName} is completed.
+    <Modal
+      open={Boolean(ticketData)}
+      onClose={() => setTicketData(null)}
+      title={submitted ? undefined : "Rate your campus service"}
+      description={
+        submitted || !ticketData
+          ? undefined
+          : `Ticket #${ticketData.ticketNumber} at ${ticketData.departmentName} has been completed.`
+      }
+      maxWidth="max-w-md"
+    >
+      {!submitted ? (
+        <div className="space-y-5">
+          <div className="flex flex-col items-center gap-2">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              Overall Experience
             </p>
-
-            <div className="space-y-6">
-               {/* STAR RATING */}
-               <div className="flex flex-col items-center gap-2 mb-2">
-                 <p className="text-xs font-bold text-[var(--text-secondary)] uppercase tracking-widest">Rate your experience</p>
-                 <div className="flex gap-2">
-                   {[1, 2, 3, 4, 5].map((star) => (
-                     <button
-                       key={star}
-                       onClick={() => setRating(star)}
-                       className={`p-1 transition-all hover:scale-110 ${rating >= star ? "text-yellow-500" : "text-white/10"}`}
-                     >
-                       <Star size={32} fill={rating >= star ? "currentColor" : "none"} />
-                     </button>
-                   ))}
-                 </div>
-               </div>
-
-               <div className="flex flex-wrap gap-2">
-                 {["Fast Service", "Friendly Staff", "Organized", "Clear Info", "Professional"].map(opt => (
-                   <button
-                     key={opt}
-                     onClick={() => handleToggleOption(opt)}
-                     className={`px-4 py-2 rounded-xl text-xs font-bold transition-all border ${
-                       options.includes(opt)
-                         ? "bg-[var(--accent-primary)] border-[var(--accent-primary)] text-white"
-                         : "bg-white/5 border-[var(--glass-border)] text-[var(--text-secondary)] hover:border-[var(--text-secondary)]"
-                     }`}
-                   >
-                     {opt}
-                   </button>
-                 ))}
-               </div>
-
-               <div className="space-y-2">
-                  <label className="text-xs font-bold text-[var(--text-secondary)] uppercase tracking-widest ml-1">Additional Comment</label>
-                  <textarea
-                    value={comment}
-                    onChange={(e) => setComment(e.target.value)}
-                    placeholder="Anything else you'd like to share?"
-                    className="input-field min-h-[100px] py-3 resize-none text-sm"
-                  />
-               </div>
-
-               {error && (
-                 <p className="mt-4 rounded-xl bg-red-500/10 p-3 text-center text-sm font-bold text-red-400">
-                   {error}
-                 </p>
-               )}
-
-               <button
-                 onClick={handleSubmit}
-                 disabled={options.length === 0 || loading}
-                 className="btn-primary w-full py-4 text-sm flex items-center justify-center gap-2"
-               >
-                 {loading ? "Submitting..." : "Submit Feedback"}
-               </button>
+            <div className="flex gap-1.5">
+              {[1, 2, 3, 4, 5].map((star) => (
+                <button
+                  key={star}
+                  type="button"
+                  onClick={() => setRating(star)}
+                  aria-label={`Rate ${star} out of 5`}
+                  className={`p-1 transition-transform hover:scale-110 cursor-pointer ${
+                    rating >= star ? "text-[#F36621]" : "text-[var(--border-strong)]"
+                  }`}
+                >
+                  <Star size={28} fill={rating >= star ? "currentColor" : "none"} />
+                </button>
+              ))}
             </div>
           </div>
-        ) : (
-          <div className="p-12 text-center">
-             <div className="w-20 h-20 bg-green-500/10 rounded-full flex items-center justify-center mx-auto mb-6">
-                <CheckCircle size={40} className="text-green-500"/>
-             </div>
-             <h2 className="text-2xl font-bold text-[var(--text-primary)] mb-2">Thank You!</h2>
-             <p className="text-[var(--text-secondary)]">Your feedback helps us improve campus services.</p>
+
+          <div>
+            <p className="text-xs font-semibold text-[var(--text-secondary)] mb-2">
+              Select at least one highlight <span className="text-[var(--status-danger)]">*</span>
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {QUICK_OPTIONS.map((opt) => {
+                const selected = options.includes(opt);
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => handleToggleOption(opt)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                      selected
+                        ? "bg-[#F36621] border-[#F36621] text-white"
+                        : "bg-[var(--surface-subtle)] border-[var(--border-color)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                    }`}
+                  >
+                    {opt}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        )}
-      </div>
-    </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
+              Additional comment (optional)
+            </label>
+            <textarea
+              value={comment}
+              onChange={(e) => setComment(e.target.value.slice(0, 200))}
+              placeholder="Share any details to help us improve…"
+              rows={3}
+              className="cf-input resize-none text-sm"
+            />
+          </div>
+
+          {error && (
+            <p className="rounded-xl bg-[var(--status-danger-bg)] border border-[var(--status-danger-border)] px-3 py-2 text-xs font-medium text-[var(--status-danger)]">
+              {error}
+            </p>
+          )}
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <Button variant="secondary" onClick={() => setTicketData(null)}>
+              Skip
+            </Button>
+            <Button
+              variant="primary"
+              onClick={handleSubmit}
+              loading={loading}
+              disabled={options.length === 0}
+            >
+              Submit Feedback
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="py-6 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-[var(--status-success-bg)] text-[var(--status-success)] flex items-center justify-center mx-auto mb-4">
+            <CheckCircle2 size={28} />
+          </div>
+          <h3 className="font-display text-lg font-bold text-[var(--text-primary)]">
+            Thank you for your feedback
+          </h3>
+          <p className="mt-1 text-sm text-[var(--text-secondary)]">
+            Your input helps KIET CampusFlow improve service delivery.
+          </p>
+        </div>
+      )}
+    </Modal>
   );
 };
-
-const CheckCircle = ({size, className}) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" className={className}>
-    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-    <polyline points="22 4 12 14.01 9 11.01" />
-  </svg>
-);
 
 export default FeedbackPrompt;

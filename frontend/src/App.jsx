@@ -1,13 +1,16 @@
 import { Routes, Route, useLocation } from "react-router-dom";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
+import { MotionConfig } from "framer-motion";
+import { Toaster } from "react-hot-toast";
+import { initSystemThemeSync } from "./lib/theme";
 
 const Home = lazy(() => import("./pages/Home"));
 const Login = lazy(() => import("./pages/Login"));
 const Signup = lazy(() => import("./pages/Signup"));
 const About = lazy(() => import("./pages/About"));
+const NotFound = lazy(() => import("./pages/NotFound"));
 
 const StudentDashboard = lazy(() => import("./pages/student/StudentDashboard"));
-import ErrorBoundary from "./components/ErrorBoundary";
 const StaffDashboard = lazy(() => import("./pages/staff/StaffDashboard"));
 const AdminDashboard = lazy(() => import("./pages/admin/AdminDashboard"));
 const Profile = lazy(() => import("./pages/Profile"));
@@ -16,31 +19,19 @@ const GuestJoin = lazy(() => import("./pages/guest/GuestJoin"));
 const GuestTicket = lazy(() => import("./pages/guest/GuestTicket"));
 const GuestEntry = lazy(() => import("./pages/guest/GuestEntry"));
 
-
-
+import ErrorBoundary from "./components/ErrorBoundary";
 import Navbar from "./components/Navbar";
 import Footer from "./components/Footer";
 import ProtectedRoute from "./components/ProtectedRoute";
 import SmoothScroll from "./components/SmoothScroll";
 import Chatbot from "./components/Chatbot";
 import FeedbackPrompt from "./components/student/FeedbackPrompt";
-import { Toaster } from "react-hot-toast";
 import ThemeToggle from "./components/ThemeToggle";
 import VideoCallModal from "./components/VideoCallModal";
+import { CommandPalette, PageLoader } from "./components/ui";
 
-
-/* ==============================
-   Layout Wrapper
-================================ */
 function Layout({ children }) {
   const location = useLocation();
-
-  /* =========================
-     ✅ HASH ROUTER SAFE CHECKS
-  ========================= */
-  /* =========================
-     ✅ HASH ROUTER SAFE CHECKS
-  ========================= */
   const path = location.pathname || "/";
 
   const isGuestRoute =
@@ -51,39 +42,51 @@ function Layout({ children }) {
   const isAuthRoute =
     path.startsWith("/login") ||
     path.startsWith("/signup");
-    
-  const isDashboardRoute = 
+
+  const isDashboardRoute =
     path.startsWith("/student") ||
     path.startsWith("/staff") ||
     path.startsWith("/admin") ||
     path.startsWith("/profile");
 
   const hideLayout = isGuestRoute || isAuthRoute || isDashboardRoute;
-
-  const showFooter = path === "/";
+  const showFooter = path === "/" || path === "/about";
 
   const isStaffRoute = path.startsWith("/staff");
   const isAdminRoute = path.startsWith("/admin");
 
   return (
-    <div className="relative min-h-screen overflow-hidden transition-colors duration-300 text-[var(--text-primary)]">
-
-      {/* ===== LAYOUT UI ===== */}
+    <div className="relative min-h-screen bg-[var(--bg-primary)] text-[var(--text-primary)] transition-colors duration-200">
       <SmoothScroll />
       {!hideLayout && <Navbar />}
-      {(isAuthRoute || isGuestRoute) && <ThemeToggle className="fixed right-4 top-4 z-[60]" />}
+      {(isAuthRoute || isGuestRoute) && (
+        <ThemeToggle className="fixed right-4 top-4 z-[60]" />
+      )}
       {children}
+      <CommandPalette />
       <VideoCallModal />
       {isDashboardRoute && <FeedbackPrompt />}
       {!isStaffRoute && !isAdminRoute && !isAuthRoute && !isGuestRoute && <Chatbot />}
-      <Toaster 
+      <Toaster
         position="top-right"
         toastOptions={{
+          duration: 3800,
           style: {
-            background: 'var(--bg-secondary)',
-            color: 'var(--text-primary)',
-            border: '1px solid var(--glass-border)',
-            backdropFilter: 'blur(10px)',
+            background: "var(--glass-bg-strong)",
+            color: "var(--text-primary)",
+            border: "1px solid var(--glass-border)",
+            borderRadius: "14px",
+            backdropFilter: "blur(14px)",
+            WebkitBackdropFilter: "blur(14px)",
+            boxShadow: "var(--shadow-md)",
+            fontSize: "0.875rem",
+            fontWeight: 500,
+          },
+          success: {
+            iconTheme: { primary: "#059669", secondary: "#FFFFFF" },
+          },
+          error: {
+            iconTheme: { primary: "#DC2626", secondary: "#FFFFFF" },
           },
         }}
       />
@@ -92,84 +95,96 @@ function Layout({ children }) {
   );
 }
 
-/* ==============================
-   App Routes
-================================ */
 export default function App() {
+  useEffect(() => initSystemThemeSync(), []);
+
   return (
-    <Layout>
-      <Suspense fallback={<div className="min-h-[60vh] flex items-center justify-center text-[var(--text-secondary)]" role="status">Loading KIET Smart Queue…</div>}>
-      <Routes>
-        {/* =======================
-            Public Routes
-        ======================== */}
-        <Route path="/" element={<Home />} />
-        <Route path="/about" element={<About />} />
+    <MotionConfig reducedMotion="user">
+      <Layout>
+        <Suspense fallback={<PageLoader />}>
+          <Routes>
+            {/* Public Routes */}
+            <Route path="/" element={<Home />} />
+            <Route path="/about" element={<About />} />
+            <Route path="/login" element={<Login />} />
+            <Route path="/signup" element={<Signup />} />
 
-        <Route path="/login" element={<Login />} />
-        <Route path="/signup" element={<Signup />} />
+            {/* Guest QR Routes */}
+            <Route path="/guest/join" element={<GuestJoin />} />
+            <Route path="/guest/ticket" element={<GuestTicket />} />
+            <Route path="/guest/entry/:qrId" element={<GuestEntry />} />
+            <Route path="/guest/join/:sessionToken" element={<GuestJoin />} />
 
+            {/* Protected Role Routes */}
+            <Route
+              path="/student"
+              element={
+                <ProtectedRoute allowedRoles={["student"]}>
+                  <ErrorBoundary>
+                    <StudentDashboard />
+                  </ErrorBoundary>
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/student/services"
+              element={
+                <ProtectedRoute allowedRoles={["student"]}>
+                  <ErrorBoundary>
+                    <StudentDashboard initialTab="services" />
+                  </ErrorBoundary>
+                </ProtectedRoute>
+              }
+            />
 
-        {/* =======================
-            Guest Routes
-        ======================== */}
-        <Route path="/guest/join" element={<GuestJoin />} />
-        <Route path="/guest/ticket" element={<GuestTicket />} />
-        <Route path="/guest/entry/:qrId" element={<GuestEntry />} />
-        <Route path="/guest/join/:sessionToken" element={<GuestJoin />} />
+            <Route
+              path="/staff"
+              element={
+                <ProtectedRoute allowedRoles={["staff"]}>
+                  <ErrorBoundary>
+                    <StaffDashboard />
+                  </ErrorBoundary>
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/staff/qr-scanner"
+              element={
+                <ProtectedRoute allowedRoles={["staff"]}>
+                  <ErrorBoundary>
+                    <StaffDashboard initialTab="qr" />
+                  </ErrorBoundary>
+                </ProtectedRoute>
+              }
+            />
 
+            <Route
+              path="/admin"
+              element={
+                <ProtectedRoute allowedRoles={["admin"]}>
+                  <ErrorBoundary>
+                    <AdminDashboard />
+                  </ErrorBoundary>
+                </ProtectedRoute>
+              }
+            />
 
+            <Route
+              path="/profile"
+              element={
+                <ProtectedRoute allowedRoles={["student", "staff", "admin"]}>
+                  <ErrorBoundary>
+                    <Profile />
+                  </ErrorBoundary>
+                </ProtectedRoute>
+              }
+            />
 
-        {/* =======================
-            Protected Routes
-        ======================== */}
-        <Route
-          path="/student"
-          element={
-            <ProtectedRoute allowedRoles={["student"]}>
-              <ErrorBoundary>
-                <StudentDashboard />
-              </ErrorBoundary>
-            </ProtectedRoute>
-          }
-        />
-
-        <Route
-          path="/staff"
-          element={
-            <ProtectedRoute allowedRoles={["staff"]}>
-              <StaffDashboard />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/staff/qr-scanner"
-          element={
-            <ProtectedRoute allowedRoles={["staff"]}>
-              <StaffDashboard initialTab="qr" />
-            </ProtectedRoute>
-          }
-        />
-
-        <Route
-          path="/admin"
-          element={
-            <ProtectedRoute allowedRoles={["admin"]}>
-              <AdminDashboard />
-            </ProtectedRoute>
-          }
-        />
-
-        <Route
-          path="/profile"
-          element={
-            <ProtectedRoute allowedRoles={["student", "staff", "admin"]}>
-              <Profile />
-            </ProtectedRoute>
-          }
-        />
-      </Routes>
-      </Suspense>
-    </Layout>
+            {/* 404 Fallback */}
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </Suspense>
+      </Layout>
+    </MotionConfig>
   );
 }

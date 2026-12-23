@@ -5,20 +5,37 @@
     <script>
       try {
         const savedTheme = localStorage.getItem("theme");
-        document.documentElement.classList.toggle("dark", savedTheme !== "light");
+        const prefersDark =
+          window.matchMedia &&
+          window.matchMedia("(prefers-color-scheme: dark)").matches;
+        const shouldUseDark =
+          savedTheme === "dark" || (savedTheme !== "light" && prefersDark);
+        document.documentElement.classList.toggle("dark", shouldUseDark);
       } catch {
-        document.documentElement.classList.add("dark");
+        document.documentElement.classList.remove("dark");
       }
     </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
     <link rel="icon" type="image/jpeg" href="/assets/kiet-university-logo.jpg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#07111F" />
-    <meta name="description" content="KIET Smart Queue provides real-time digital queue management for students, staff and administrators." />
-    <meta property="og:title" content="KIET Smart Queue" />
-    <meta property="og:description" content="A real-time digital campus queue management system for KIET University." />
+    <meta name="theme-color" content="#02324D" />
+    <meta
+      name="description"
+      content="KIET CampusFlow — Unified Campus Service Management Platform for KIET Deemed to be University, Ghaziabad. Discover. Prepare. Access. Track."
+    />
+    <meta property="og:title" content="KIET CampusFlow | Unified Campus Service Management" />
+    <meta
+      property="og:description"
+      content="Discover. Prepare. Access. Track. Real-time campus service queues, appointments, and support for KIET Deemed to be University."
+    />
     <meta property="og:image" content="/assets/kiet-campus.png" />
     <meta property="og:type" content="website" />
-    <title>KIET Smart Queue | Smart Queue Management</title>
+    <title>KIET CampusFlow | Unified Campus Service Management</title>
   </head>
   <body>
     <div id="root"></div>

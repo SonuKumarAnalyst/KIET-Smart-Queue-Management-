@@ -1,67 +1,139 @@
-import { Users, Clock, ShieldCheck, ArrowLeft } from "lucide-react";
 import { Link } from "react-router-dom";
+import { motion as Motion } from "framer-motion";
+import { Users, Clock, ShieldCheck, ArrowLeft, ArrowRight } from "lucide-react";
+import { Button, Badge } from "../components/ui";
+import { pageTransition } from "../lib/motion";
 
 export default function About() {
   return (
-    <div className="min-h-screen pt-24 px-6 pb-20">
-      
-      <div className="max-w-4xl mx-auto">
-        <Link to="/" className="inline-flex items-center gap-2 text-[var(--text-secondary)] hover:text-[var(--accent-primary)] mb-12 transition-colors">
-           <ArrowLeft size={20} /> Back to Home
+    <Motion.main
+      variants={pageTransition}
+      initial="initial"
+      animate="animate"
+      className="min-h-screen bg-[var(--bg-primary)] py-12 sm:py-16 px-4 sm:px-6 lg:px-8"
+    >
+      <div className="max-w-5xl mx-auto space-y-10">
+        <Link
+          to="/"
+          className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--text-secondary)] hover:text-[#F36621] transition-colors"
+        >
+          <ArrowLeft size={16} /> Back to Home
         </Link>
 
-        {/* HEADER */}
-        <div className="mb-20 overflow-hidden rounded-3xl border border-[var(--border-color)] bg-[var(--surface-card)] shadow-[var(--card-shadow)]">
-          <div className="relative h-64 md:h-80">
-            <img src="/assets/kiet-campus.png" alt="KIET University campus" className="h-full w-full object-cover" loading="lazy" />
-            <div className="absolute inset-0 bg-gradient-to-r from-slate-950/80 via-slate-950/35 to-transparent" />
-            <p className="absolute bottom-6 left-6 rounded-full border border-white/20 bg-slate-950/55 px-4 py-2 text-xs font-bold uppercase tracking-widest text-white backdrop-blur-md">KIET University · Ghaziabad</p>
+        {/* HERO CARD */}
+        <section className="cf-card overflow-hidden">
+          <div className="relative h-56 sm:h-72 bg-[#02324D]">
+            <img
+              src="/assets/kiet-campus.png"
+              alt="KIET Deemed to be University Campus, Ghaziabad"
+              className="h-full w-full object-cover opacity-50"
+              loading="lazy"
+            />
+            <div
+              className="absolute inset-0"
+              style={{ background: "var(--hero-overlay)" }}
+            />
+            <div className="absolute bottom-6 left-6 right-6 flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <Badge tone="orange" className="mb-2.5 !bg-[#F36621] !text-white !border-transparent">
+                  KIET Deemed to be University · Ghaziabad
+                </Badge>
+                <h1 className="font-display text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
+                  About KIET CampusFlow
+                </h1>
+              </div>
+              <div className="bg-white rounded-xl px-3 py-1.5 shadow-sm">
+                <img
+                  src="/assets/kiet-university-logo.jpg"
+                  alt="KIET University Logo"
+                  className="h-8 w-auto object-contain"
+                />
+              </div>
+            </div>
           </div>
-          <div className="p-7 md:p-10">
-          <h1 className="text-5xl md:text-7xl font-bold text-[var(--text-primary)] mb-6 text-glow">
-            About the <br /> <span className="text-[var(--accent-primary)]">System</span>
-          </h1>
-          <p className="text-xl text-(--text-secondary) leading-relaxed max-w-2xl">
-            A modern digital queue management solution designed to reduce waiting time, avoid congestion, and streamline campus services through smart automation.
-          </p>
+
+          <div className="p-6 sm:p-8">
+            <p className="text-xs font-bold uppercase tracking-widest text-[#F36621] mb-2">
+              Discover. Prepare. Access. Track.
+            </p>
+            <p className="text-base text-[var(--text-secondary)] leading-relaxed max-w-3xl">
+              <strong className="text-[var(--text-primary)]">KIET CampusFlow</strong>{" "}
+              is the Unified Campus Service Management Platform for KIET Deemed
+              to be University, Ghaziabad, Uttar Pradesh, India. It replaces
+              manual, paper-based queues with a real-time digital service
+              workflow that reduces crowding, improves transparency, and
+              respects everyone&apos;s time on campus.
+            </p>
+          </div>
+        </section>
+
+        {/* THREE PILLARS */}
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="cf-card p-6">
+            <div className="w-10 h-10 rounded-xl bg-[#02324D] text-white flex items-center justify-center mb-4">
+              <Users size={19} />
+            </div>
+            <h2 className="font-display text-lg font-bold text-[var(--text-primary)]">
+              Student-Centric Access
+            </h2>
+            <p className="mt-2 text-sm text-[var(--text-secondary)] leading-relaxed">
+              Students join queues from anywhere on campus, track live counter
+              progress, step away briefly without losing their spot, book
+              appointments, and submit remote support queries.
+            </p>
+          </div>
+
+          <div className="cf-card p-6">
+            <div className="w-10 h-10 rounded-xl bg-[#F36621] text-white flex items-center justify-center mb-4">
+              <Clock size={19} />
+            </div>
+            <h2 className="font-display text-lg font-bold text-[var(--text-primary)]">
+              Operational Efficiency
+            </h2>
+            <p className="mt-2 text-sm text-[var(--text-secondary)] leading-relaxed">
+              Department staff manage queues in real time, review emergency
+              priority proofs, transfer tickets smoothly between offices, run
+              video consultations, and generate daily guest QR codes.
+            </p>
+          </div>
+
+          <div className="cf-card p-6">
+            <div className="w-10 h-10 rounded-xl bg-[#02324D] text-white flex items-center justify-center mb-4">
+              <ShieldCheck size={19} />
+            </div>
+            <h2 className="font-display text-lg font-bold text-[var(--text-primary)]">
+              Administrative Oversight
+            </h2>
+            <p className="mt-2 text-sm text-[var(--text-secondary)] leading-relaxed">
+              Administrators manage campus departments and staff rosters, review
+              live analytics and student feedback sentiment, balance department
+              loads, and maintain a complete audit trail.
+            </p>
+          </div>
+        </section>
+
+        {/* BOTTOM CTA */}
+        <div className="cf-card p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div>
+            <h3 className="font-display text-lg font-bold text-[var(--text-primary)]">
+              Start using KIET CampusFlow
+            </h3>
+            <p className="text-sm text-[var(--text-secondary)] mt-0.5">
+              Sign in or create an account to access your campus workspace.
+            </p>
+          </div>
+          <div className="flex gap-3">
+            <Link to="/login">
+              <Button variant="primary">
+                Sign in <ArrowRight size={15} />
+              </Button>
+            </Link>
+            <Link to="/signup">
+              <Button variant="secondary">Create Account</Button>
+            </Link>
           </div>
         </div>
-
-        {/* CARDS */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 mb-20">
-           <div className="p-8 rounded-3xl bg-[var(--bg-secondary)] border border-[var(--glass-border)]">
-              <Users className="text-blue-500 mb-6" size={40} />
-              <h3 className="text-2xl font-bold text-[var(--text-primary)] mb-4">Student Centric</h3>
-              <p className="text-[var(--text-secondary)] leading-relaxed">
-                 Students can join queues from anywhere on campus using their dashboard. They receive real-time updates and notifications when their turn is approaching, eliminating the need to stand in long physical lines.
-              </p>
-           </div>
-
-           <div className="p-8 rounded-3xl bg-[var(--bg-secondary)] border border-[var(--glass-border)]">
-              <Clock className="text-emerald-500 mb-6" size={40} />
-              <h3 className="text-2xl font-bold text-[var(--text-primary)] mb-4">Staff Efficiency</h3>
-              <p className="text-[var(--text-secondary)] leading-relaxed">
-                 Staff members have a dedicated dashboard to view the queue, call the next person, and mark tickets as completed or absent. This ensures a smooth flow and reduces administrative burden.
-              </p>
-           </div>
-
-           <div className="md:col-span-2 p-8 rounded-3xl bg-(--bg-secondary) border border-(--glass-border)">
-              <ShieldCheck className="text-violet-500 mb-6" size={40} />
-              <h3 className="text-2xl font-bold text-(--text-primary) mb-4">Admin Control</h3>
-              <p className="text-(--text-secondary) leading-relaxed">
-                 Administrators have full oversight of the system. They can create and manage departments, monitor system health, and access analytics to improve campus services over time.
-              </p>
-           </div>
-        </div>
-
-        {/* MISSION */}
-        <div className="border-t border-(--glass-border) pt-16 text-center">
-           <p className="text-(--text-secondary) italic text-lg">
-             "Our mission is to respect your time and make campus life SIMPLER."
-           </p>
-        </div>
-
       </div>
-    </div>
+    </Motion.main>
   );
 }

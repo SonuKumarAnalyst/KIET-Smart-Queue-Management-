@@ -1,5 +1,6 @@
 import Queue from "../models/Queue.js";
 import Ticket from "../models/Ticket.js";
+import { getDemoScopeFilter, isDemoRequest } from "../utils/demoMode.js";
 import Department from "../models/Department.js";
 import { io } from "../server.js";
 import Feedback from "../models/Feedback.js";
@@ -7,6 +8,7 @@ import { sendTicketEmail } from "../services/email.service.js";
 import User from "../models/User.js";
 import mongoose from "mongoose";
 import { calculatePosition } from "../utils/queueUtils.js";
+import { resolveEffectiveAvailability } from "../utils/availabilityUtils.js";
 
 // ==============================
 // STUDENT JOIN QUEUE
@@ -31,8 +33,27 @@ export const joinQueue = async (req, res) => {
       return res.status(404).json({ message: "Department not available" });
     }
 
-    // 🔍 Find selected service duration
-    const selectedService = department.services.find(s => s.name === serviceName) || { name: "General", estimatedDuration: 5 };
+    // 🔍 Find selected service duration & check live availability (Phase 5)
+    const matchedService = serviceName
+      ? department.services.find((s) => s.name === serviceName)
+      : null;
+
+    if (matchedService) {
+      const liveAvail = resolveEffectiveAvailability(matchedService);
+      if (
+        liveAvail.status === "closed" ||
+        liveAvail.status === "temporarily-unavailable"
+      ) {
+        const reasonSuffix = liveAvail.operationalNote
+          ? ` (${liveAvail.operationalNote})`
+          : "";
+        return res.status(400).json({
+          message: `"${matchedService.name}" is currently ${liveAvail.status.replace("-", " ")}${reasonSuffix}. New queue joins are paused for this service.`,
+        });
+      }
+    }
+
+    const selectedService = matchedService || { name: "General", estimatedDuration: 5 };
     console.log(`🔍 Selected service: ${selectedService.name} (${selectedService.estimatedDuration}m)`);
     const serviceDuration = selectedService.estimatedDuration;
 
@@ -99,6 +120,7 @@ export const joinQueue = async (req, res) => {
       source: "app",
       status: "waiting",
       isGuest: false,
+      isDemo: isDemoRequest(req),
     });
 
     // 🔔 Notify students in this department
@@ -147,8 +169,10 @@ export const getActiveDepartments = async (req, res) => {
       return res.status(403).json({ message: "Students only" });
     }
 
-    const departments = await Department.find({ isActive: true })
-      .select("_id name description services");
+    const departments = await Department.find({
+      isActive: true,
+      ...getDemoScopeFilter(isDemoRequest(req)),
+    }).select("_id name description services");
 
     res.json(departments);
   } catch (error) {
@@ -168,12 +192,15 @@ export const getMyActiveTicket = async (req, res) => {
     const ticket = await Ticket.findOne({
       user: req.user.id,
       status: { $in: ["waiting", "serving", "hold"] },
-    }).populate({
-      path: "queue",
-      populate: { path: "department", select: "name" },
-    });
+      ...getDemoScopeFilter(isDemoRequest(req)),
+    })
+      .sort({ createdAt: -1 })
+      .populate({
+        path: "queue",
+        populate: { path: "department", select: "name" },
+      });
 
-    if (!ticket) {
+    if (!ticket || !ticket.queue || !ticket.queue.department) {
       return res.json(null);
     }
 
@@ -196,12 +223,17 @@ export const getMyActiveTicket = async (req, res) => {
     res.json({
       _id: ticket._id,
       ticketNumber: ticket.ticketNumber,
+      serviceName: ticket.serviceName || "General Service",
+      priority: ticket.priority || 0,
       status: ticket.status,
       departmentId: ticket.queue.department._id,
       departmentName: ticket.queue.department.name,
       position: position,
       waitingPosition: waitingAhead + 1,
       estimatedWaitTime: eta,
+      createdAt: ticket.createdAt,
+      calledAt: ticket.calledAt || null,
+      holdAt: ticket.holdAt || null,
     });
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -293,6 +325,7 @@ export const getMyTicketHistory = async (req, res) => {
     const tickets = await Ticket.find({
       user: req.user.id,
       status: { $in: ["completed", "no-show"] },
+      ...getDemoScopeFilter(isDemoRequest(req)),
     })
       .populate({
         path: "queue",

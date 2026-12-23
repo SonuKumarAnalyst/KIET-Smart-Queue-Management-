@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Modal, Button } from "../ui";
 
 const OPTIONS = [
   "Staff was helpful",
@@ -8,11 +9,7 @@ const OPTIONS = [
   "Process took longer than expected",
 ];
 
-export default function FeedbackModal({
-  ticketId,
-  onSubmit,
-  onClose,
-}) {
+export default function FeedbackModal({ ticketId, onSubmit, onClose }) {
   const [selected, setSelected] = useState([]);
   const [comment, setComment] = useState("");
   const [loading, setLoading] = useState(false);
@@ -20,30 +17,21 @@ export default function FeedbackModal({
 
   const toggleOption = (opt) => {
     setSelected((prev) =>
-      prev.includes(opt)
-        ? prev.filter((o) => o !== opt)
-        : [...prev, opt]
+      prev.includes(opt) ? prev.filter((o) => o !== opt) : [...prev, opt]
     );
   };
 
   const handleSubmit = async () => {
     if (selected.length === 0) {
-      setError("Please select at least one option");
+      setError("Please select at least one option.");
       return;
     }
 
     setError("");
     setLoading(true);
-
     try {
-      await onSubmit({
-        ticketId,
-        options: selected,
-        comment,
-      });
-      // onSubmit already closes modal & shows message
-    } catch (err) {
-      console.error("Feedback submit failed:", err);
+      await onSubmit({ ticketId, options: selected, comment });
+    } catch {
       setError("Failed to submit feedback. Please try again.");
     } finally {
       setLoading(false);
@@ -51,76 +39,70 @@ export default function FeedbackModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
-      <div className="bg-[var(--glass-bg)] backdrop-blur-xl w-full max-w-lg rounded-2xl p-6 border border-[var(--glass-border)] shadow-2xl">
-        <h2 className="text-xl font-bold mb-2 text-[var(--text-primary)]">
-          📝 Service Feedback
-        </h2>
-        <p className="text-[var(--text-secondary)] text-sm mb-6">
-          Feedback is reviewed by administration only.
+    <Modal
+      open={Boolean(ticketId)}
+      onClose={onClose}
+      title="Service Feedback"
+      description="Feedback is reviewed by KIET administration to improve campus service quality."
+    >
+      <div className="space-y-4">
+        <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+          How was your experience? <span className="text-[var(--status-danger)]">*</span>
         </p>
 
-        <p className="mb-3 font-medium text-[var(--text-primary)]">
-          How was your experience?{" "}
-          <span className="text-red-400">*</span>
-        </p>
-
-        <div className="space-y-2 mb-6 text-[var(--text-primary)]">
+        <div className="space-y-2">
           {OPTIONS.map((opt) => (
             <label
               key={opt}
-              className="flex items-center gap-3 cursor-pointer p-3 rounded-lg hover:bg-[var(--bg-secondary)] transition-colors border border-transparent hover:border-[var(--glass-border)]"
+              className="flex items-center gap-3 cursor-pointer px-3.5 py-2.5 rounded-xl border border-[var(--border-color)] hover:bg-[var(--surface-hover)] transition-colors text-sm text-[var(--text-primary)]"
             >
               <input
                 type="checkbox"
                 checked={selected.includes(opt)}
                 onChange={() => toggleOption(opt)}
-                className="accent-[var(--accent-primary)] w-4 h-4"
+                className="accent-[#F36621] w-4 h-4 rounded"
               />
               <span>{opt}</span>
             </label>
           ))}
         </div>
 
-        <label className="block mb-2 text-[var(--text-primary)] font-medium">
-          Additional comments (optional)
-        </label>
-        <textarea
-          value={comment}
-          onChange={(e) =>
-            setComment(e.target.value.slice(0, 200))
-          }
-          className="w-full p-4 rounded-xl bg-[var(--bg-secondary)] border border-[var(--glass-border)] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:border-[var(--accent-primary)] transition-colors"
-          rows={4}
-          placeholder="Tell us more..."
-        />
-        <p className="text-xs text-[var(--text-secondary)] mt-1 text-right">
-          {comment.length} / 200 characters
-        </p>
+        <div>
+          <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
+            Additional comments (optional)
+          </label>
+          <textarea
+            value={comment}
+            onChange={(e) => setComment(e.target.value.slice(0, 200))}
+            rows={3}
+            placeholder="Share any additional details…"
+            className="cf-input resize-none text-sm"
+          />
+          <p className="text-xs text-[var(--text-tertiary)] mt-1 text-right">
+            {comment.length} / 200
+          </p>
+        </div>
 
         {error && (
-          <p className="mt-3 text-sm text-red-400 font-bold bg-red-500/10 p-2 rounded-lg text-center">
-            ⚠️ {error}
+          <p className="rounded-xl bg-[var(--status-danger-bg)] border border-[var(--status-danger-border)] px-3 py-2 text-xs font-medium text-[var(--status-danger)]">
+            {error}
           </p>
         )}
 
-        <div className="mt-6 flex justify-end gap-4">
-          <button
-            onClick={onClose}
-            disabled={loading}
-            className="px-5 py-2 rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-bold transition-colors disabled:opacity-50"
-          >
+        <div className="flex justify-end gap-2.5 pt-2">
+          <Button variant="secondary" onClick={onClose} disabled={loading}>
             Cancel
-          </button>
-          <button
-            disabled={selected.length === 0 || loading}
+          </Button>
+          <Button
+            variant="primary"
             onClick={handleSubmit}
-            className="px-6 py-2 rounded-xl bg-[var(--accent-primary)] text-white font-bold hover:bg-[var(--accent-secondary)] shadow-lg shadow-[var(--accent-primary)]/20 disabled:opacity-50 transition-all"
+            loading={loading}
+            disabled={selected.length === 0}
           >
-            {loading ? "Submitting..." : "Submit Feedback"}
-          </button>
+            Submit Feedback
+          </Button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

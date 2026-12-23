@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import User from "../models/User.js";
 import TokenBlacklist from "../models/TokenBlacklist.js";
+import { isDemoModeEnabled } from "../utils/demoMode.js";
 import nodemailer from "nodemailer";
 import dotenv from "dotenv";
 dotenv.config();
@@ -90,6 +91,13 @@ export const login = async (req, res) => {
       return res.status(401).json({ message: "Invalid credentials" });
     }
 
+    // Block demo accounts when DEMO_MODE is not explicitly enabled
+    if (user.isDemo && !isDemoModeEnabled()) {
+      return res.status(403).json({
+        message: "Demo accounts are disabled in this environment.",
+      });
+    }
+
     // 3. Compare password
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
@@ -98,7 +106,7 @@ export const login = async (req, res) => {
 
     // 4. Generate JWT
     const token = jwt.sign(
-      { id: user._id, role: user.role },
+      { id: user._id, role: user.role, isDemo: Boolean(user.isDemo) },
       process.env.JWT_SECRET,
       { expiresIn: "30d" }
     );
@@ -110,6 +118,7 @@ export const login = async (req, res) => {
         id: user._id,
         fullName: user.fullName,
         role: user.role,
+        isDemo: Boolean(user.isDemo),
       },
     });
   } catch (error) {

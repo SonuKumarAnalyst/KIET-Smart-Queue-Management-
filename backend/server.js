@@ -7,7 +7,10 @@ dotenv.config();
 import http from "http";
 import { Server } from "socket.io";
 import { spawn } from "child_process";
+import jwt from "jsonwebtoken";
 import connectDB from "./config/db.js";
+import TokenBlacklist from "./models/TokenBlacklist.js";
+import User from "./models/User.js";
 
 // Routes
 import authRoutes from "./routes/authRoutes.js";
@@ -21,6 +24,13 @@ import chatbotRoutes from "./routes/chatbotRoutes.js";
 import appointmentRoutes from "./routes/appointmentRoutes.js";
 import supportRoutes from "./routes/supportRoutes.js";
 import callRoutes from "./routes/callRoutes.js";
+import serviceRoutes from "./routes/serviceRoutes.js";
+import documentRoutes from "./routes/documentRoutes.js";
+import {
+  adminIntelligenceRoutes,
+  staffIntelligenceRoutes,
+} from "./routes/intelligenceRoutes.js";
+import { publicDemoRoutes, adminDemoRoutes } from "./routes/demoRoutes.js";
 import { initWebPush } from "./utils/push.js";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -44,13 +54,17 @@ const app = express();
 // =======================
 // ALLOWED ORIGINS (LOCAL + PROD)
 // =======================
+const normalizeOrigin = (url) =>
+  typeof url === "string" ? url.trim().replace(/\/+$/, "") : "";
+
 const allowedOrigins = [
   "http://localhost:5173",
   "http://localhost:5174",
-  process.env.FRONTEND_BASE_URL,
+  "https://kietsmartqueue.netlify.app",
+  normalizeOrigin(process.env.FRONTEND_BASE_URL),
   "https://campus-queue-management-system.onrender.com",
   "https://campus-queue-management-system-1.onrender.com",
-];
+].filter(Boolean);
 
 
 // =======================
@@ -67,7 +81,7 @@ app.use(
       }
     },
     credentials: true,
-    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization", "x-guest-token"],
   })
 );
@@ -79,6 +93,10 @@ app.use(express.json());
 // ROUTES
 // =======================
 app.use("/api/auth", authRoutes);
+app.use("/api/demo", publicDemoRoutes);
+app.use("/api/admin/demo", adminDemoRoutes);
+app.use("/api/admin/intelligence", adminIntelligenceRoutes);
+app.use("/api/staff/intelligence", staffIntelligenceRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/student", studentRoutes);
 app.use("/api/staff", staffRoutes);
@@ -89,6 +107,8 @@ app.use("/api/chatbot", chatbotRoutes);
 app.use("/api/appointments", appointmentRoutes);
 app.use("/api/support", supportRoutes);
 app.use("/api/calls", callRoutes);
+app.use("/api/services", serviceRoutes);
+app.use("/api/documents", documentRoutes);
 app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 
 
@@ -96,7 +116,7 @@ app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 // TEST ROUTE
 // =======================
 app.get("/", (req, res) => {
-  res.send("KIET Smart Queue backend is running 🚀");
+  res.send("KIET CampusFlow backend is running");
 });
 
 // =======================
@@ -116,9 +136,42 @@ const io = new Server(server, {
   cors: {
     origin: allowedOrigins,
     credentials: true,
-    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization", "x-guest-token"],
   },
+});
+
+// =======================
+// SOCKET.IO AUTH MIDDLEWARE
+// =======================
+io.use(async (socket, next) => {
+  try {
+    const rawToken =
+      socket.handshake.auth?.token ||
+      socket.handshake.headers?.authorization?.replace(/^Bearer\s+/i, "");
+
+    if (rawToken) {
+      const blacklisted = await TokenBlacklist.findOne({ token: rawToken }).lean();
+      if (!blacklisted) {
+        const decoded = jwt.verify(rawToken, process.env.JWT_SECRET);
+        const user = await User.findById(decoded.id).select("role department").lean();
+        if (user) {
+          socket.user = {
+            id: user._id.toString(),
+            role: user.role,
+            department: user.department ? user.department.toString() : null,
+          };
+        }
+      }
+    } else if (socket.handshake.auth?.guestToken) {
+      socket.guestToken = String(socket.handshake.auth.guestToken);
+    }
+  } catch {
+    // Allow unauthenticated/expired socket for public queue status;
+    // private rooms enforce socket.user checks below.
+    socket.user = null;
+  }
+  next();
 });
 
 // =======================
@@ -127,29 +180,51 @@ const io = new Server(server, {
 io.on("connection", (socket) => {
   console.log("🔌 Socket connected:", socket.id);
 
-  // 🏢 Department room (already used)
+  // 🏢 Department queue room (public/student/staff live queue display)
   socket.on("join_department", (departmentId) => {
+    if (!departmentId) return;
     const roomName = `department_${departmentId}`;
     socket.join(roomName);
     console.log(`🏠 Socket ${socket.id} joined ${roomName}`);
   });
 
-  // 👤 USER-SPECIFIC ROOM
+  // 📡 CAMPUS SERVICE DIRECTORY ROOM (Public/student live availability updates)
+  socket.on("join_services_directory", () => {
+    socket.join("services_directory");
+  });
+
+  // 🔒 PRIVATE STAFF SUPPORT ROOM (Server-verified role & department)
+  socket.on("join_support_department", () => {
+    if (!socket.user || socket.user.role !== "staff" || !socket.user.department) {
+      return;
+    }
+    const roomName = `support_dept_${socket.user.department}`;
+    socket.join(roomName);
+    console.log(`🔐 Socket ${socket.id} joined ${roomName}`);
+  });
+
+  // 👤 PRIVATE USER ROOM (Server-verified ownership)
   socket.on("join_user", (userId) => {
-    const userRoom = `user_${userId}`;
+    if (!socket.user) return;
+    if (userId && String(userId) !== socket.user.id) {
+      return;
+    }
+    const userRoom = `user_${socket.user.id}`;
     socket.join(userRoom);
     console.log(`👤 Socket ${socket.id} joined ${userRoom}`);
   });
 
   // 🎟️ TICKET-SPECIFIC ROOM (For Guests & Students)
   socket.on("join_ticket", (ticketId) => {
+    if (!ticketId) return;
     const ticketRoom = `ticket_${ticketId}`;
     socket.join(ticketRoom);
     console.log(`🎟️ Socket ${socket.id} joined ${ticketRoom}`);
   });
 
-  // 🛡️ ADMIN ROOM
+  // 🛡️ ADMIN ROOM (Server-verified admin role)
   socket.on("join_admin", () => {
+    if (!socket.user || socket.user.role !== "admin") return;
     socket.join("admin_room");
     console.log(`🛡️ Socket ${socket.id} joined admin_room`);
   });

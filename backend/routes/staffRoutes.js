@@ -34,6 +34,7 @@ import {
 import {
   getDepartmentSupportRequests,
   updateSupportRequest,
+  transferSupportRequest,
 } from "../controllers/supportController.js";
 
 const router = express.Router();
@@ -103,5 +104,6 @@ router.get("/transfer-departments", protect, getTransferDepartments);
 router.get("/department-tickets", protect, getDepartmentTickets);
 router.get("/support-requests", protect, getDepartmentSupportRequests);
 router.put("/support-requests/:id", protect, updateSupportRequest);
+router.post("/support-requests/:id/transfer", protect, transferSupportRequest);
 
 export default router;

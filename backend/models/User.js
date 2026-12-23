@@ -32,6 +32,18 @@ const userSchema = new mongoose.Schema(
       ref: "Department",
       default: null,
     },
+
+    // Phase 9: Demo Mode isolation markers
+    isDemo: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    demoKey: {
+      type: String,
+      default: null,
+      sparse: true,
+    },
   },
   { timestamps: true }
 );

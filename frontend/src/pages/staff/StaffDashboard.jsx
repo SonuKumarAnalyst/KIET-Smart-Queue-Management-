@@ -1,5 +1,6 @@
-import { useEffect, useState, useRef, useCallback } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { useEffect, useState, useRef, useCallback, useMemo } from "react";
+import { useLocation } from "react-router-dom";
+import { motion as Motion, AnimatePresence } from "framer-motion";
 import {
   getStaffProfile,
   callNextTicket,
@@ -15,15 +16,69 @@ import { startVideoCall } from "../../services/calls";
 import api from "../../services/api";
 import { socket } from "../../services/socket";
 import DashboardSidebar from "../../components/DashboardSidebar";
-import { getDepartmentSupportRequests, updateSupportRequest } from "../../services/support";
-import { Activity, Settings, QrCode, Megaphone, User, Users, LayoutDashboard, Calendar, Clock, CheckCircle, XCircle, AlertTriangle, RotateCcw, Info, Flame, ArrowRight, HelpCircle, Video } from "lucide-react";
+import {
+  getDepartmentSupportRequests,
+  getSupportRequestById,
+  updateSupportRequest,
+  transferSupportRequest,
+} from "../../services/support";
+import RequestDetailDrawer from "../../components/support/RequestDetailDrawer";
+import ServiceManager from "../../components/services/ServiceManager";
+import ServiceIntelligenceDashboard from "../../components/intelligence/ServiceIntelligenceDashboard";
+import {
+  CATEGORY_LABELS,
+  REQUEST_STATUS_META,
+} from "../../lib/supportConstants";
+import {
+  Activity,
+  Settings,
+  QrCode,
+  Megaphone,
+  User,
+  Users,
+  Calendar,
+  Clock,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  RotateCcw,
+  Flame,
+  ArrowRight,
+  HelpCircle,
+  Video,
+  Pause,
+  Play,
+  FileText,
+  Send,
+  ArrowRightLeft,
+  Coffee,
+  ExternalLink,
+  Search,
+  MessageSquare,
+  ArrowUpRight,
+  Compass,
+  BarChart3,
+} from "lucide-react";
+import toast from "react-hot-toast";
+import {
+  Button,
+  Badge,
+  Card,
+  CardHeader,
+  StatCard,
+  EmptyState,
+  PageHeader,
+} from "../../components/ui";
+import { tabTransition, staggerContainer } from "../../lib/motion";
 
 export default function StaffDashboard({ initialTab = "overview" }) {
-  const [activeTab, setActiveTab] = useState(initialTab);
+  const location = useLocation();
+  const [activeTab, setActiveTab] = useState(
+    () => location.state?.tab || initialTab
+  );
 
   const [staff, setStaff] = useState(null);
   const [currentTicket, setCurrentTicket] = useState(null);
-  const [message, setMessage] = useState("");
   const [increaseBy, setIncreaseBy] = useState("");
   const [broadcastMsg, setBroadcastMsg] = useState("");
 
@@ -38,50 +93,65 @@ export default function StaffDashboard({ initialTab = "overview" }) {
   const [allEmergencies, setAllEmergencies] = useState([]);
   const [pendingEmergencies, setPendingEmergencies] = useState(0);
 
-  const [stats, setStats] = useState({ total: 0, served: 0, waiting: 0, serving: 0, onHold: 0 });
+  const [stats, setStats] = useState({
+    total: 0,
+    served: 0,
+    waiting: 0,
+    serving: 0,
+    onHold: 0,
+  });
   const [departments, setDepartments] = useState([]);
   const [selectedDept, setSelectedDept] = useState("");
   const [note, setNote] = useState("");
   const [transferNote, setTransferNote] = useState("");
-  const [targetPos, setTargetPos] = useState(""); // "" = End, "1" = 1st, "2" = 2nd
+  const [targetPos, setTargetPos] = useState("");
   const [activeTicketData, setActiveTicketData] = useState(null);
-   const [arrivalTimeLeft, setArrivalTimeLeft] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const activeTicketRef = useRef(null);
   const [activityFeed, setActivityFeed] = useState([]);
   const [appointments, setAppointments] = useState([]);
   const [allTickets, setAllTickets] = useState([]);
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
-   const [supportRequests, setSupportRequests] = useState([]);
-   const [supportReply, setSupportReply] = useState({});
+  const [selectedDate, setSelectedDate] = useState(
+    new Date().toISOString().split("T")[0]
+  );
+  const [supportRequests, setSupportRequests] = useState([]);
+  const [supportSearch, setSupportSearch] = useState("");
+  const [supportStatusFilter, setSupportStatusFilter] = useState("all");
+  const [supportCategoryFilter, setSupportCategoryFilter] = useState("all");
+  const [selectedSupportRequest, setSelectedSupportRequest] = useState(null);
+  const [updatingSupport, setUpdatingSupport] = useState(false);
+  const selectedSupportRef = useRef(null);
   const joinedRef = useRef(false);
+
+  useEffect(() => {
+    selectedSupportRef.current = selectedSupportRequest;
+  }, [selectedSupportRequest]);
 
   useEffect(() => {
     activeTicketRef.current = activeTicketData;
   }, [activeTicketData]);
 
-   useEffect(() => {
-      if (!activeTicketData?.calledAt || activeTicketData.status !== "serving") {
-         setArrivalTimeLeft(0);
-         return;
-      }
+  const arrivalTimeLeft = useMemo(() => {
+    if (!activeTicketData?.calledAt || activeTicketData.status !== "serving") return 0;
+    const elapsed = Math.floor(
+      (nowMs - new Date(activeTicketData.calledAt).getTime()) / 1000
+    );
+    return Math.max(0, 300 - elapsed);
+  }, [activeTicketData?.calledAt, activeTicketData?.status, nowMs]);
 
-      const updateArrivalTime = () => {
-         const elapsed = Math.floor((Date.now() - new Date(activeTicketData.calledAt).getTime()) / 1000);
-         setArrivalTimeLeft(Math.max(0, 300 - elapsed));
-      };
-
-      updateArrivalTime();
-      const timer = setInterval(updateArrivalTime, 1000);
-      return () => clearInterval(timer);
-   }, [activeTicketData?.calledAt, activeTicketData?.status]);
+  useEffect(() => {
+    if (!activeTicketData?.calledAt || activeTicketData.status !== "serving") return;
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [activeTicketData?.calledAt, activeTicketData?.status]);
 
   const fetchActiveTicketDetails = useCallback(async (ticketId) => {
-     try {
-        const res = await api.get(`/staff/ticket/${ticketId}`);
-        setActiveTicketData(res.data);
-     } catch (err) {
-        console.error("Fetch ticket details failed:", err);
-     }
+    try {
+      const res = await api.get(`/staff/ticket/${ticketId}`);
+      setActiveTicketData(res.data);
+    } catch (err) {
+      console.error("Fetch ticket details failed:", err);
+    }
   }, []);
 
   const fetchStaff = useCallback(async () => {
@@ -89,28 +159,26 @@ export default function StaffDashboard({ initialTab = "overview" }) {
       const data = await getStaffProfile();
       setStaff(data);
       if (data.currentTicketDetails) {
-         setCurrentTicket(data.currentTicketDetails.ticketNumber);
-         fetchActiveTicketDetails(data.currentTicketDetails._id);
+        setCurrentTicket(data.currentTicketDetails.ticketNumber);
+        fetchActiveTicketDetails(data.currentTicketDetails._id);
       }
       if (data?._id) socket.emit("join_user", data._id);
       if (!joinedRef.current && data?.department?._id) {
         socket.emit("join_department", data.department._id);
+        socket.emit("join_support_department");
         joinedRef.current = true;
       }
-      
-      // Request notifications for emergency alerts
       if ("Notification" in window && Notification.permission === "default") {
         await Notification.requestPermission();
       }
     } catch {
-      setMessage("Failed to load staff");
+      toast.error("Failed to load staff profile");
     }
   }, [fetchActiveTicketDetails]);
 
   const fetchStats = useCallback(async () => {
     try {
-      const data = await getQueueStats();
-      setStats(data);
+      setStats(await getQueueStats());
     } catch (err) {
       console.error("Fetch stats failed:", err);
     }
@@ -127,8 +195,7 @@ export default function StaffDashboard({ initialTab = "overview" }) {
 
   const fetchEmergencies = useCallback(async () => {
     try {
-      const data = await getPendingEmergencies();
-      setEmergencies(data);
+      setEmergencies(await getPendingEmergencies());
       const historyRes = await api.get("/staff/emergency/history");
       setAllEmergencies(historyRes.data);
     } catch (err) {
@@ -154,18 +221,18 @@ export default function StaffDashboard({ initialTab = "overview" }) {
     }
   }, []);
 
-   const fetchSupportRequests = useCallback(async () => {
-      try {
-         setSupportRequests(await getDepartmentSupportRequests());
-      } catch (err) {
-         console.error("Fetch support requests failed:", err);
-      }
-   }, []);
-  
+  const fetchSupportRequests = useCallback(async () => {
+    try {
+      setSupportRequests(await getDepartmentSupportRequests());
+    } catch (err) {
+      console.error("Fetch support requests failed:", err);
+    }
+  }, []);
+
   const fetchAppointments = useCallback(async () => {
     try {
       const res = await api.get("/appointments/department", {
-        params: { date: selectedDate }
+        params: { date: selectedDate },
       });
       setAppointments(res.data);
     } catch (err) {
@@ -181,93 +248,121 @@ export default function StaffDashboard({ initialTab = "overview" }) {
     fetchDepartments();
     fetchAppointments();
     fetchDepartmentTickets();
-   fetchSupportRequests();
+    fetchSupportRequests();
 
     const onEmergencyRequested = (data) => {
       fetchEmergencyCount();
       fetchEmergencies();
-      
-      // Staff Notification
-      if (Notification.permission === "granted") {
-        new Notification("🚨 NEW EMERGENCY REQUEST", {
+      toast.error(`New emergency request: ${data?.reason || "Action required"}`, {
+        duration: 6000,
+      });
+      if ("Notification" in window && Notification.permission === "granted") {
+        new Notification("KIET CampusFlow — Emergency Request", {
           body: `Reason: ${data?.reason || "No reason provided"}`,
         });
       }
     };
 
+    const onSupportCreated = (payload) => {
+      fetchSupportRequests();
+      toast(
+        payload?.referenceId
+          ? `New service request ${payload.referenceId} received.`
+          : "New student service request received."
+      );
+    };
+
+    const onSupportUpdated = async (payload) => {
+      fetchSupportRequests();
+      if (
+        selectedSupportRef.current &&
+        payload?.requestId === selectedSupportRef.current._id
+      ) {
+        try {
+          setSelectedSupportRequest(
+            await getSupportRequestById(selectedSupportRef.current._id)
+          );
+        } catch {
+          // Ignore refresh failure
+        }
+      }
+    };
+
+    const onSupportTransferredIn = (payload) => {
+      fetchSupportRequests();
+      toast.success(
+        payload?.referenceId
+          ? `Request ${payload.referenceId} transferred into your department.`
+          : "A service request was transferred to your department."
+      );
+    };
+
+    const onSupportTransferredOut = (payload) => {
+      fetchSupportRequests();
+      if (
+        selectedSupportRef.current &&
+        payload?.requestId === selectedSupportRef.current._id
+      ) {
+        setSelectedSupportRequest(null);
+      }
+    };
+
     socket.on("emergency_requested", onEmergencyRequested);
-    return () => socket.off("emergency_requested", onEmergencyRequested);
-   }, [fetchStaff, fetchStats, fetchEmergencyCount, fetchEmergencies, fetchDepartments, fetchAppointments, fetchDepartmentTickets, fetchSupportRequests]);
-
-   const handleSupportUpdate = async (requestId, status) => {
-      try {
-         await updateSupportRequest(requestId, { status, staffResponse: supportReply[requestId] || "" });
-         setSupportReply((current) => ({ ...current, [requestId]: "" }));
-         await fetchSupportRequests();
-         setMessage("Student support request updated.");
-      } catch (err) {
-         setMessage(err.response?.data?.message || "Failed to update support request");
-      }
-   };
-
-  const handleAddNote = async () => {
-    if (!note || !activeTicketData) return;
-    try {
-      const res = await api.post("/staff/add-note", {
-        ticketId: activeTicketData._id,
-        content: note,
-      });
-      setNote("");
-      // 🔥 Update UI immediately with populated data
-      if (res.data.ticket) {
-        setActiveTicketData(res.data.ticket);
-      } else {
-        fetchActiveTicketDetails(activeTicketData._id);
-      }
-    } catch {
-      setMessage("Failed to add note");
-    }
-  };
-
-  const handleTransfer = async () => {
-    if (!selectedDept || !activeTicketData) return;
-    try {
-      await api.post("/staff/transfer", {
-        ticketId: activeTicketData._id,
-        toDepartmentId: selectedDept,
-        internalNote: transferNote,
-        targetPosition: targetPos ? parseInt(targetPos) : null
-      });
-      setMessage(`Ticket ${activeTicketData.ticketNumber} transferred.`);
-      setCurrentTicket(null);
-      setActiveTicketData(null);
-      setSelectedDept("");
-      setTransferNote("");
-      setTargetPos("");
-      fetchStats();
-    } catch {
-      setMessage("Transfer failed");
-    }
-  };
+    socket.on("support_request_created", onSupportCreated);
+    socket.on("support_request_updated", onSupportUpdated);
+    socket.on("support_request_transferred_in", onSupportTransferredIn);
+    socket.on("support_request_transferred_out", onSupportTransferredOut);
+    return () => {
+      socket.off("emergency_requested", onEmergencyRequested);
+      socket.off("support_request_created", onSupportCreated);
+      socket.off("support_request_updated", onSupportUpdated);
+      socket.off("support_request_transferred_in", onSupportTransferredIn);
+      socket.off("support_request_transferred_out", onSupportTransferredOut);
+    };
+  }, [
+    fetchStaff,
+    fetchStats,
+    fetchEmergencyCount,
+    fetchEmergencies,
+    fetchDepartments,
+    fetchAppointments,
+    fetchDepartmentTickets,
+    fetchSupportRequests,
+  ]);
 
   useEffect(() => {
     fetchAppointments();
   }, [selectedDate, fetchAppointments]);
 
-  /* SOCKETS */
+  /* LIVE SOCKET LISTENERS */
   useEffect(() => {
-    const onTicketCalled = async (data) => {
-      // 🔥 Only update current ticket state if THIS staff member called it
+    const addActivity = (msg) => {
+      setActivityFeed((prev) =>
+        [
+          {
+            id: Date.now() + Math.random(),
+            message: msg,
+            time: new Date().toLocaleTimeString([], {
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+          },
+          ...prev,
+        ].slice(0, 12)
+      );
+    };
+
+    const onTicketCalled = (data) => {
       if (data.servedBy === staff?._id) {
         setCurrentTicket(data.ticketNumber);
         if (data.ticketId) fetchActiveTicketDetails(data.ticketId);
       }
       fetchStats();
       fetchDepartmentTickets();
-      addActivity(`Ticket ${data.ticketNumber} called`);
+      addActivity(`Ticket #${data.ticketNumber} called to counter`);
     };
+
     const onTicketCompleted = (data) => {
-      // 🔥 Only clear state if THIS staff member completed it
       if (data.servedBy === staff?._id) {
         setCurrentTicket(null);
         setActiveTicketData(null);
@@ -275,9 +370,9 @@ export default function StaffDashboard({ initialTab = "overview" }) {
       }
       fetchStats();
       fetchDepartmentTickets();
-      addActivity(`Ticket ${data?.ticketNumber || "Active"} completed`);
+      addActivity(`Ticket #${data?.ticketNumber || "Active"} completed`);
     };
-    
+
     const onTicketNoShow = (data) => {
       if (data.ticketId === activeTicketRef.current?._id) {
         setCurrentTicket(null);
@@ -285,7 +380,7 @@ export default function StaffDashboard({ initialTab = "overview" }) {
       }
       fetchStats();
       fetchDepartmentTickets();
-      addActivity(`Ticket ${data.ticketNumber} marked as no-show`);
+      addActivity(`Ticket #${data.ticketNumber} marked as no-show`);
     };
 
     const onTicketCancelled = (data) => {
@@ -295,7 +390,7 @@ export default function StaffDashboard({ initialTab = "overview" }) {
       }
       fetchStats();
       fetchDepartmentTickets();
-      addActivity(`Ticket ${data.ticketNumber} left the queue`);
+      addActivity(`Ticket #${data.ticketNumber} left the queue`);
     };
 
     const onTicketTransferredOut = (data) => {
@@ -310,46 +405,43 @@ export default function StaffDashboard({ initialTab = "overview" }) {
     const onTicketTransferredIn = (data) => {
       fetchStats();
       fetchDepartmentTickets();
-      addActivity(`Ticket ${data.ticketNumber} transferred to your department`);
+      addActivity(`Ticket #${data.ticketNumber} transferred into department`);
     };
 
     const onEmergencyStarted = (data) => {
       setEmergencyActive(true);
       setCurrentTicket("EMERGENCY");
       fetchDepartmentTickets();
-      addActivity(`🚨 Emergency started: ${data?.note || "Priority service active"}`);
+      addActivity(`Emergency started: ${data?.note || "Priority service"}`);
     };
+
     const onEmergencyEnded = () => {
       setEmergencyActive(false);
       setCurrentTicket(null);
       fetchDepartmentTickets();
-      addActivity("✅ Emergency resolved");
+      addActivity("Emergency priority resolved");
     };
 
     const onPauseToggled = (data) => {
       setIsPaused(data.isPaused);
-      addActivity(`Queue ${data.isPaused ? "Paused" : "Resumed"}`);
+      addActivity(`Queue ${data.isPaused ? "paused" : "resumed"}`);
     };
 
     const onHoldToggled = (data) => {
       fetchStats();
       fetchDepartmentTickets();
-      addActivity(`Ticket ${data.ticketNumber} ${data.status === 'hold' ? 'stepped away' : 'returned'}`);
+      addActivity(
+        `Ticket #${data.ticketNumber} ${
+          data.status === "hold" ? "stepped away" : "returned"
+        }`
+      );
     };
 
     const onTicketJoined = (data) => {
       fetchStats();
       fetchDepartmentTickets();
-      fetchAppointments(); // Refresh appointments list to show check-in status
-      addActivity(`Ticket ${data.ticketNumber} joined the queue`);
-    };
-
-    const addActivity = (msg) => {
-      setActivityFeed(prev => [{
-        id: Date.now(),
-        message: msg,
-        time: new Date().toLocaleTimeString()
-      }, ...prev].slice(0, 10));
+      fetchAppointments();
+      addActivity(`Ticket #${data.ticketNumber || "New"} joined queue`);
     };
 
     socket.on("ticket_called", onTicketCalled);
@@ -370,13 +462,20 @@ export default function StaffDashboard({ initialTab = "overview" }) {
       socket.off("ticket_no_show", onTicketNoShow);
       socket.off("ticket_cancelled", onTicketCancelled);
       socket.off("ticket_transferred_out", onTicketTransferredOut);
+      socket.off("ticket_transferred_in", onTicketTransferredIn);
       socket.off("emergency_started", onEmergencyStarted);
       socket.off("emergency_ended", onEmergencyEnded);
       socket.off("queue_pause_toggled", onPauseToggled);
       socket.off("ticket_hold_toggled", onHoldToggled);
       socket.off("ticket_joined", onTicketJoined);
     };
-  }, [staff?._id, fetchStats, fetchActiveTicketDetails, fetchAppointments, fetchDepartmentTickets]);
+  }, [
+    staff?._id,
+    fetchStats,
+    fetchActiveTicketDetails,
+    fetchAppointments,
+    fetchDepartmentTickets,
+  ]);
 
   /* ACTIONS */
   const handleCallNext = async () => {
@@ -384,24 +483,24 @@ export default function StaffDashboard({ initialTab = "overview" }) {
       const data = await callNextTicket();
       setCurrentTicket(data.ticketNumber);
       if (data.ticketId) fetchActiveTicketDetails(data.ticketId);
-      setMessage(data.message);
+      toast.success(`Now serving #${data.ticketNumber}`);
       fetchStats();
     } catch (err) {
-      setMessage(err.response?.data?.message || "No tickets in queue");
+      toast.error(err.response?.data?.message || "No waiting tickets in queue");
     }
   };
 
   const handleStartVideoCall = async () => {
     if (!activeTicketData?._id) {
-      setMessage("Call a student ticket before starting a video call");
+      toast.error("Call a student ticket before starting a video call.");
       return;
     }
     try {
       const call = await startVideoCall(activeTicketData._id);
       window.dispatchEvent(new CustomEvent("open-video-call", { detail: call }));
-      setMessage("Video call started. Waiting for the student.");
+      toast.success("Video call started. Waiting for student to join.");
     } catch (err) {
-      setMessage(err.response?.data?.message || "Could not start the video call");
+      toast.error(err.response?.data?.message || "Could not start video call");
     }
   };
 
@@ -410,10 +509,10 @@ export default function StaffDashboard({ initialTab = "overview" }) {
     try {
       setCompleting(true);
       const data = await completeTicket();
-      setMessage(data.message);
+      toast.success(data.message || "Ticket completed");
       fetchStats();
     } catch (err) {
-      setMessage(err.response?.data?.message || "No active ticket");
+      toast.error(err.response?.data?.message || "No active ticket to complete");
       setCompleting(false);
     }
   };
@@ -422,9 +521,9 @@ export default function StaffDashboard({ initialTab = "overview" }) {
     try {
       const data = await togglePauseQueue();
       setIsPaused(data.isPaused);
-      setMessage(data.message);
+      toast.success(data.message);
     } catch {
-      setMessage("Failed to toggle pause");
+      toast.error("Failed to toggle queue pause");
     }
   };
 
@@ -432,10 +531,10 @@ export default function StaffDashboard({ initialTab = "overview" }) {
     if (!increaseBy || Number(increaseBy) <= 0) return;
     try {
       const data = await increaseQueueLimit(Number(increaseBy));
-      setMessage(`Queue limit updated to ${data.maxTickets}`);
+      toast.success(`Queue limit updated to ${data.maxTickets}`);
       setIncreaseBy("");
     } catch {
-      setMessage("Failed to update limit");
+      toast.error("Failed to update queue limit");
     }
   };
 
@@ -443,10 +542,10 @@ export default function StaffDashboard({ initialTab = "overview" }) {
     if (!broadcastMsg.trim()) return;
     try {
       await sendBroadcast(broadcastMsg);
-      setMessage("Broadcast sent to all students!");
+      toast.success("Broadcast sent to all waiting students.");
       setBroadcastMsg("");
     } catch {
-      setMessage("Failed to send broadcast");
+      toast.error("Failed to send broadcast");
     }
   };
 
@@ -455,9 +554,8 @@ export default function StaffDashboard({ initialTab = "overview" }) {
       setQrLoading(true);
       const res = await api.get("/staff/department/qr");
       setQrData(res.data);
-      setMessage("");
     } catch {
-      setMessage("Failed to generate QR");
+      toast.error("Failed to generate department QR");
     } finally {
       setQrLoading(false);
     }
@@ -466,42 +564,44 @@ export default function StaffDashboard({ initialTab = "overview" }) {
   const handleStartEmergency = async (id = null) => {
     try {
       const payload = { note: "Emergency in progress" };
-      if (id) payload.emergencyId = id; // Update backend to handle specific ID if desired, otherwise it still picks first approved
+      if (id) payload.emergencyId = id;
       await api.post("/staff/emergency/start", payload);
+      toast.success("Emergency priority session started.");
       fetchEmergencyCount();
       fetchEmergencies();
     } catch (err) {
-      setMessage(err.response?.data?.message || "Failed to start emergency");
+      toast.error(err.response?.data?.message || "Failed to start emergency");
     }
   };
 
   const handleEndEmergency = async () => {
     try {
       await api.post("/staff/emergency/end");
+      toast.success("Emergency resolved.");
     } catch {
-      setMessage("Failed to resolve emergency");
-    }
-  };
-
-  const handleRejectEmergency = async (id) => {
-    try {
-      await api.post(`/staff/emergency/reject/${id}`);
-      setMessage("Emergency rejected");
-      fetchEmergencyCount();
-      fetchEmergencies();
-    } catch {
-      setMessage("Failed to reject emergency");
+      toast.error("Failed to resolve emergency");
     }
   };
 
   const handleApproveEmergency = async (id) => {
     try {
       await api.post(`/staff/emergency/approve/${id}`);
-      setMessage("Emergency approved");
+      toast.success("Emergency approved and prioritized at top of queue.");
       fetchEmergencyCount();
       fetchEmergencies();
     } catch {
-      setMessage("Failed to approve emergency");
+      toast.error("Failed to approve emergency");
+    }
+  };
+
+  const handleRejectEmergency = async (id) => {
+    try {
+      await api.post(`/staff/emergency/reject/${id}`);
+      toast.success("Emergency request declined.");
+      fetchEmergencyCount();
+      fetchEmergencies();
+    } catch {
+      toast.error("Failed to decline emergency");
     }
   };
 
@@ -509,760 +609,1117 @@ export default function StaffDashboard({ initialTab = "overview" }) {
     if (!activeTicketData) return;
     try {
       await markNoShow(activeTicketData._id);
-      setMessage(`Ticket ${activeTicketData.ticketNumber} marked as no-show.`);
+      toast.success(`Ticket #${activeTicketData.ticketNumber} marked as no-show.`);
       setCurrentTicket(null);
       setActiveTicketData(null);
       fetchStats();
-    } catch {
-      setMessage("Failed to mark no-show");
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to mark no-show");
     }
   };
 
+  const handleAddNote = async () => {
+    if (!note.trim() || !activeTicketData) return;
+    try {
+      const res = await api.post("/staff/add-note", {
+        ticketId: activeTicketData._id,
+        content: note,
+      });
+      setNote("");
+      if (res.data.ticket) setActiveTicketData(res.data.ticket);
+      else fetchActiveTicketDetails(activeTicketData._id);
+      toast.success("Internal note added.");
+    } catch {
+      toast.error("Failed to add note");
+    }
+  };
+
+  const handleTransfer = async () => {
+    if (!selectedDept || !activeTicketData) return;
+    try {
+      await api.post("/staff/transfer", {
+        ticketId: activeTicketData._id,
+        toDepartmentId: selectedDept,
+        internalNote: transferNote,
+        targetPosition: targetPos ? parseInt(targetPos, 10) : null,
+      });
+      toast.success(`Ticket #${activeTicketData.ticketNumber} transferred.`);
+      setCurrentTicket(null);
+      setActiveTicketData(null);
+      setSelectedDept("");
+      setTransferNote("");
+      setTargetPos("");
+      fetchStats();
+    } catch {
+      toast.error("Transfer failed");
+    }
+  };
+
+  const handleOpenSupportDetails = async (reqItem) => {
+    setSelectedSupportRequest(reqItem);
+    try {
+      const fresh = await getSupportRequestById(reqItem._id);
+      setSelectedSupportRequest(fresh);
+    } catch {
+      // Keep cached record if detail fetch fails
+    }
+  };
+
+  const handleSupportUpdate = async (requestId, payload) => {
+    try {
+      setUpdatingSupport(true);
+      const res = await updateSupportRequest(requestId, payload);
+      await fetchSupportRequests();
+      if (res?.request) {
+        setSelectedSupportRequest(res.request);
+      }
+      toast.success("Service request updated.");
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to update request");
+    } finally {
+      setUpdatingSupport(false);
+    }
+  };
+
+  const filteredSupportRequests = useMemo(() => {
+    const q = supportSearch.trim().toLowerCase();
+    return supportRequests.filter((r) => {
+      if (supportStatusFilter !== "all" && r.status !== supportStatusFilter) return false;
+      if (supportCategoryFilter !== "all" && r.category !== supportCategoryFilter) return false;
+      if (!q) return true;
+      return (
+        (r.referenceId || "").toLowerCase().includes(q) ||
+        (r.subject || "").toLowerCase().includes(q) ||
+        (r.student?.fullName || "").toLowerCase().includes(q)
+      );
+    });
+  }, [supportRequests, supportSearch, supportStatusFilter, supportCategoryFilter]);
+
+  const openSupportCount = supportRequests.filter(
+    (r) => r.status === "open" || r.status === "in-progress"
+  ).length;
+
   const tabs = [
-    { id: "overview", label: "Queue Visuals", icon: Activity },
-   { id: "helpdesk", label: "Student Helpdesk", icon: HelpCircle },
+    { id: "overview", label: "Live Operations", icon: Activity, badge: pendingEmergencies },
+    { id: "helpdesk", label: "Support Requests", icon: HelpCircle, badge: openSupportCount },
+    { id: "services", label: "Dept. Services", icon: Compass },
+    { id: "intelligence", label: "Dept. Intelligence", icon: BarChart3 },
     { id: "appointments", label: "Appointments", icon: Calendar },
-    { id: "history", label: "Emergency History", icon: RotateCcw },
-    { id: "settings", label: "Queue Settings", icon: Settings },
-    { id: "qr", label: "QR Generator", icon: QrCode },
+    { id: "history", label: "Emergency Log", icon: RotateCcw },
+    { id: "settings", label: "Queue Controls", icon: Settings },
+    { id: "qr", label: "QR Access Code", icon: QrCode },
     { id: "profile", label: "My Profile", icon: User },
   ];
 
   return (
     <div className="flex min-h-screen bg-[var(--bg-primary)]">
-      <DashboardSidebar 
-        title="Staff Panel" 
-        tabs={tabs} 
-        activeTab={activeTab} 
-        setActiveTab={setActiveTab} 
+      <DashboardSidebar
+        title="Staff Operations"
+        subtitle={staff?.department?.name || "Department Counter"}
+        tabs={tabs}
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
       />
 
-      <main className="flex-1 md:ml-64 p-6 md:p-10 pt-20 md:pt-10 transition-all duration-300 relative">
-        
-        {/* HEADER */}
-        <header className="mb-10">
-           <h1 className="text-3xl font-bold text-[var(--text-primary)]">
-              {activeTab === "overview" && "Live Operations"}
-              {activeTab === "helpdesk" && "Student Helpdesk"}
-              {activeTab === "appointments" && "Daily Schedule"}
-              {activeTab === "settings" && "Queue Control"}
-              {activeTab === "qr" && "Access Code"}
-           </h1>
-           <p className="text-[var(--text-secondary)] mt-1">
-              Department: <span className="font-semibold text-[var(--accent-primary)]">{staff?.department?.name || "Loading..."}</span>
-           </p>
-        </header>
-
-        <AnimatePresence mode="wait">
-           <motion.div
-             key={activeTab}
-             initial={{ opacity: 0, x: 10 }}
-             animate={{ opacity: 1, x: 0 }}
-             exit={{ opacity: 0, x: -10 }}
-             transition={{ duration: 0.2, ease: "easeOut" }}
-           >
-              {/* TAB 1: OVERVIEW & OPERATIONS */}
+      <main className="flex-1 md:ml-64 p-5 sm:p-8 pt-22 md:pt-8">
+        <div className="max-w-6xl mx-auto">
+          <AnimatePresence mode="wait">
+            <Motion.div
+              key={activeTab}
+              variants={tabTransition}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+            >
+              {/* ==================== TAB: LIVE OPERATIONS ==================== */}
               {activeTab === "overview" && (
-           <div className="animate-fade-in space-y-12">
-              
-              {/* 🚨 EMERGENCY REQUESTS (TOP PRIORITY) */}
-              {pendingEmergencies > 0 && (
-                 <div className="bg-red-500/10 border-2 border-red-500/30 rounded-3xl p-6 shadow-2xl shadow-red-500/10 animate-pulse">
-                    <h3 className="text-red-500 font-black mb-6 flex items-center gap-3 text-xl uppercase tracking-tighter">
-                      <AlertTriangle className="animate-bounce" /> {pendingEmergencies} ACTION REQUIRED: EMERGENCY REQUESTS
-                    </h3>
-                    <div className="grid grid-cols-1 gap-4">
-                       {emergencies.map((e) => (
-                         <div key={e._id} className="bg-white/5 backdrop-blur-md p-5 rounded-2xl border border-red-500/20 flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
-                            <div className="flex-1">
-                               <div className="flex items-center gap-3 mb-2">
-                                  <p className="font-black text-lg text-white">{e.student?.name}</p>
-                                  <span className="text-[10px] px-2 py-0.5 rounded-full font-black uppercase bg-yellow-500 text-black">
-                                    {e.status}
-                                  </span>
-                               </div>
-                               <p className="text-sm text-red-200/70 font-medium">Reason: {e.reason}</p>
+                <div className="space-y-6">
+                  {/* STAFF OPERATIONS COMMAND BANNER */}
+                  <section className="relative overflow-hidden rounded-3xl bg-[#01263A] text-white p-6 sm:p-7 shadow-[var(--shadow-lg)]">
+                    <div className="cf-ambient-mesh absolute inset-0 pointer-events-none" aria-hidden="true" />
+                    <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge
+                            tone={isPaused ? "warning" : "success"}
+                            dot
+                            pulse={!isPaused}
+                          >
+                            {isPaused ? "Queue Paused" : "Operations Live"}
+                          </Badge>
+                          <span className="text-xs text-white/70 font-medium">
+                            {staff?.fullName ? `Counter Lead · ${staff.fullName}` : "Staff Operations"}
+                          </span>
+                        </div>
+                        <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+                          {staff?.department?.name || "Department Operations"}
+                        </h1>
+                        <p className="text-xs sm:text-sm text-white/75 max-w-2xl">
+                          Call next tokens, manage active student consultations, respond to support requests, and control live counter availability.
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          onClick={() => setActiveTab("helpdesk")}
+                        >
+                          <HelpCircle size={14} /> Requests
+                          {openSupportCount > 0 ? ` (${openSupportCount})` : ""}
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => setActiveTab("intelligence")}
+                          className="!bg-white/10 !text-white !border-white/20 hover:!bg-white/16 backdrop-blur-sm"
+                        >
+                          <BarChart3 size={14} /> Intelligence
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={handleTogglePause}
+                          className="!bg-white/10 !text-white !border-white/20 hover:!bg-white/16 backdrop-blur-sm"
+                        >
+                          {isPaused ? (
+                            <>
+                              <Play size={14} /> Resume Queue
+                            </>
+                          ) : (
+                            <>
+                              <Pause size={14} /> Pause Queue
+                            </>
+                          )}
+                        </Button>
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* PENDING EMERGENCY ALERT PANEL */}
+                  {pendingEmergencies > 0 && (
+                    <Card className="p-5 border-[var(--status-danger-border)] bg-[var(--status-danger-bg)]">
+                      <div className="flex items-center gap-2.5 text-[var(--status-danger)] mb-4">
+                        <AlertTriangle size={19} />
+                        <h3 className="font-display text-sm font-bold uppercase tracking-wider">
+                          {pendingEmergencies} Pending Emergency{" "}
+                          {pendingEmergencies === 1 ? "Request" : "Requests"}
+                        </h3>
+                      </div>
+
+                      <div className="space-y-3">
+                        {emergencies.map((e) => (
+                          <div
+                            key={e._id}
+                            className="rounded-xl bg-[var(--surface-card)] border border-[var(--border-color)] p-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
+                          >
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <p className="font-semibold text-sm text-[var(--text-primary)]">
+                                  {e.student?.fullName || e.student?.name || "Student Request"}
+                                </p>
+                                <Badge tone="warning" className="capitalize">
+                                  {e.status}
+                                </Badge>
+                              </div>
+                              <p className="text-xs text-[var(--text-secondary)] mt-1">
+                                Reason: {e.reason}
+                              </p>
                             </div>
-                            
-                            <div className="flex flex-wrap gap-3 items-center w-full md:w-auto">
+
+                            <div className="flex flex-wrap items-center gap-2">
                               {e.proof && (
-                                <a 
-                                  href={`${import.meta.env.VITE_API_URL.replace("/api", "")}${e.proof}`} 
-                                  target="_blank" 
+                                <a
+                                  href={`${import.meta.env.VITE_API_URL.replace(
+                                    "/api",
+                                    ""
+                                  )}${e.proof}`}
+                                  target="_blank"
                                   rel="noreferrer"
-                                  className="px-4 py-2 bg-white/10 text-white rounded-xl text-xs font-bold hover:bg-white/20 transition-all flex items-center gap-2 border border-white/10"
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-color)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                                 >
-                                  📄 View Proof
+                                  <FileText size={13} /> View Proof
                                 </a>
                               )}
                               {e.status === "pending" ? (
-                                 <>
-                                    <button 
-                                      onClick={() => handleApproveEmergency(e._id)} 
-                                      className="flex-1 md:flex-none px-6 py-2 bg-green-600 text-white rounded-xl text-sm font-black hover:bg-green-700 shadow-lg shadow-green-600/20 transition-all active:scale-95"
-                                    >
-                                      Approve
-                                    </button>
-                                    <button 
-                                      onClick={() => handleRejectEmergency(e._id)} 
-                                      className="flex-1 md:flex-none px-6 py-2 bg-slate-800 text-white rounded-xl text-sm font-black hover:bg-slate-700 border border-white/5 transition-all active:scale-95"
-                                    >
-                                      Reject
-                                    </button>
-                                 </>
-                              ) : e.status === "approved" && !emergencyActive && (
-                                 <button 
-                                   onClick={() => handleStartEmergency(e._id)} 
-                                   className="w-full md:w-auto px-8 py-2 bg-red-600 text-white rounded-xl text-sm font-black animate-pulse shadow-lg shadow-red-600/20"
-                                 >
-                                    🚀 Start Priority Service
-                                  </button>
+                                <>
+                                  <Button
+                                    variant="primary"
+                                    size="sm"
+                                    onClick={() => handleApproveEmergency(e._id)}
+                                  >
+                                    Approve
+                                  </Button>
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    onClick={() => handleRejectEmergency(e._id)}
+                                  >
+                                    Decline
+                                  </Button>
+                                </>
+                              ) : (
+                                e.status === "approved" &&
+                                !emergencyActive && (
+                                  <Button
+                                    variant="danger"
+                                    size="sm"
+                                    onClick={() => handleStartEmergency(e._id)}
+                                  >
+                                    Start Priority Service
+                                  </Button>
+                                )
                               )}
                             </div>
-                         </div>
-                       ))}
-                    </div>
-                 </div>
-              )}
-
-              {/* LIVE OPERATION HERO */}
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                 {/* NOW SERVING CARD */}
-                 <div className="lg:col-span-2 nebula-card p-12 flex flex-col items-center justify-center relative overflow-hidden min-h-[400px]">
-                    <div className="absolute top-8 left-10 flex items-center gap-2">
-                       <div className="w-2 h-2 rounded-full bg-blue-500 animate-ping" />
-                       <span className="text-[10px] font-black uppercase tracking-[0.3em] text-blue-400">Live Operation</span>
-                    </div>
-                    
-                    <AnimatePresence mode="wait">
-                      <motion.div 
-                        key={currentTicket || "idle"}
-                        initial={{ opacity: 0, y: 40, scale: 0.8 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, y: -40, scale: 1.1, filter: "blur(20px)" }}
-                        transition={{ type: "spring", damping: 20, stiffness: 100 }}
-                        className="relative z-10 text-center"
-                      >
-                         <p className="text-sm font-bold uppercase tracking-[0.2em] text-slate-500 mb-8">Currently Serving</p>
-                         <div className="relative inline-block">
-                            <h2 className="queue-counter-number text-[120px] md:text-[180px] font-black leading-none text-white drop-shadow-[0_0_50px_rgba(255,255,255,0.1)] tracking-tighter">
-                               {currentTicket || <span className="text-slate-800 opacity-20 italic">IDLE</span>}
-                            </h2>
-                            <div className="absolute -inset-10 bg-blue-500/5 blur-[80px] -z-10 rounded-full" />
-                         </div>
-                         {emergencyActive && (
-                            <motion.div 
-                               initial={{ opacity: 0, scale: 0.5 }}
-                               animate={{ opacity: 1, scale: 1 }}
-                               className="mt-10 inline-flex items-center gap-3 bg-red-500/20 text-red-400 px-8 py-2 rounded-full border border-red-500/30 animate-pulse"
-                            >
-                               <Flame size={20} />
-                               <span className="font-black uppercase tracking-widest text-sm">Emergency Mode Active</span>
-                            </motion.div>
-                         )}
-                      </motion.div>
-                    </AnimatePresence>
-                 </div>
-
-                 {/* STATS MINI-PANEL */}
-                 <div className="grid grid-cols-1 gap-6">
-                    <div className="nebula-card p-8 flex flex-col justify-center border-blue-500/10 hover:border-blue-500/30">
-                       <div className="flex justify-between items-center mb-6">
-                          <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">Remaining in Queue</p>
-                          <User size={18} className="text-blue-400" />
-                       </div>
-                       <h4 className="text-6xl font-black text-white mb-2">{stats.waiting}</h4>
-                       <div className="h-1.5 w-full bg-white/5 rounded-full overflow-hidden">
-                          <motion.div 
-                             initial={{ width: 0 }}
-                             animate={{ width: `${Math.min(100, (stats.waiting / (stats.total || 1)) * 100)}%` }}
-                             className="h-full bg-blue-500 shadow-[0_0_15px_rgba(59,130,246,0.5)]"
-                          />
-                       </div>
-                    </div>
-                    
-                    <div className="nebula-card p-8 flex flex-col justify-center border-purple-500/10 hover:border-purple-500/30">
-                       <div className="flex justify-between items-center mb-6">
-                          <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">Avg. Service Time</p>
-                          <Clock size={18} className="text-purple-400" />
-                       </div>
-                       <h4 className="text-5xl font-black text-white mb-2">{stats.serving || 0}<span className="text-2xl ml-1 opacity-40"> active</span></h4>
-                       <p className="text-[10px] font-bold text-slate-500 uppercase">Tickets currently serving</p>
-                    </div>
-
-                    <div className="nebula-card p-8 flex flex-col justify-center border-green-500/10 hover:border-green-500/30">
-                       <div className="flex justify-between items-center mb-6">
-                          <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">Completed Today</p>
-                          <CheckCircle size={18} className="text-green-400" />
-                       </div>
-                       <h4 className="text-6xl font-black text-white mb-2">{stats.served}</h4>
-                       <p className="text-[10px] font-bold text-slate-500 uppercase">Completed in this department</p>
-                    </div>
-                 </div>
-              </div>
-
-              {/* ACTION COMMAND CENTER */}
-              <div className="nebula-card p-10 bg-white/5 border-white/5 flex flex-wrap justify-center gap-8">
-                 <motion.button
-                    whileHover={{ scale: 1.05, boxShadow: "0 20px 40px rgba(37, 99, 235, 0.3)" }}
-                    whileTap={{ scale: 0.95 }}
-                    onClick={handleCallNext}
-                    disabled={stats.waiting === 0 || emergencyActive}
-                    className="btn-primary px-16 py-6 text-xl rounded-[2rem] w-full md:w-auto shadow-2xl disabled:opacity-40"
-                 >
-                    <div className="flex items-center gap-3">
-                       Call Next <ArrowRight size={24} />
-                    </div>
-                 </motion.button>
-                 
-                 {emergencyActive ? (
-                    <motion.button
-                       whileHover={{ scale: 1.05 }}
-                       whileTap={{ scale: 0.95 }}
-                       onClick={handleEndEmergency}
-                       className="bg-green-600 text-white px-16 py-6 text-xl rounded-[2rem] w-full md:w-auto hover:bg-green-700 font-black shadow-2xl shadow-green-600/30 flex items-center gap-3"
-                    >
-                       <CheckCircle size={24} /> Resolve Emergency
-                    </motion.button>
-                 ) : (
-                    <>
-                       <motion.button
-                          whileHover={{ scale: 1.05 }}
-                          whileTap={{ scale: 0.95 }}
-                          onClick={handleStartVideoCall}
-                          disabled={!activeTicketData?._id}
-                          className="nebula-card border-blue-500/30 bg-blue-500/10 px-10 py-6 text-xl rounded-[2rem] w-full md:w-auto hover:bg-blue-500/20 text-blue-400 font-black transition-all flex items-center justify-center gap-3 disabled:opacity-40"
-                       >
-                          <Video size={24} /> Video Call
-                       </motion.button>
-                       <motion.button
-                          whileHover={{ scale: 1.05 }}
-                          whileTap={{ scale: 0.95 }}
-                          onClick={handleCompleteTicket}
-                          disabled={!currentTicket || completing}
-                          className="nebula-card bg-white/5 border-white/10 px-16 py-6 text-xl rounded-[2rem] w-full md:w-auto hover:bg-white/10 text-white font-black transition-all flex items-center gap-3"
-                       >
-                          {completing ? "Completing..." : "End Session"} <RotateCcw size={24} className={completing ? "animate-spin" : ""} />
-                       </motion.button>
-                    </>
-                 )}
-
-                 <div className="flex gap-4 w-full md:w-auto">
-                    {activeTicketData && (
-                       <motion.button
-                          whileHover={{ scale: 1.05 }}
-                          whileTap={{ scale: 0.95 }}
-                          onClick={handleMarkNoShow}
-                          disabled={arrivalTimeLeft > 0}
-                          title={arrivalTimeLeft > 0 ? "Wait for the arrival window to expire" : "Mark ticket as no-show"}
-                          className="flex-1 md:flex-none px-10 py-6 text-sm rounded-[2rem] border border-red-500/20 text-red-500 hover:bg-red-500/10 font-black uppercase tracking-widest transition-all disabled:opacity-40 disabled:cursor-not-allowed"
-                       >
-                          No-Show
-                       </motion.button>
-                    )}
-                    
-                    <motion.button
-                       whileHover={{ scale: 1.05 }}
-                       whileTap={{ scale: 0.95 }}
-                       onClick={handleTogglePause}
-                       className={`flex-1 md:flex-none px-10 py-6 text-sm rounded-[2rem] border font-black uppercase tracking-widest transition-all ${
-                          isPaused 
-                          ? "bg-amber-500/20 border-amber-500/40 text-amber-500" 
-                          : "bg-white/5 border-white/10 text-slate-400 hover:bg-white/10"
-                       }`}
-                    >
-                       {isPaused ? "Resume Queue" : "Pause Queue"}
-                    </motion.button>
-                 </div>
-              </div>
-
-              {/* TICKET CONTEXT (NOTES & TRANSFER) */}
-              {activeTicketData && (
-                <div className="space-y-6 animate-in slide-in-from-bottom-4 duration-500">
-                   <div className={`card p-6 border ${arrivalTimeLeft > 0 ? "border-amber-500/30 bg-amber-500/5" : "border-red-500/30 bg-red-500/5"}`}>
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                         <div>
-                            <p className="text-xs font-black uppercase tracking-widest text-[var(--text-secondary)]">Arrival Window</p>
-                            <p className="text-sm text-[var(--text-secondary)] mt-1">Allow the student this time to reach the counter before marking no-show.</p>
-                         </div>
-                         <p className={`text-3xl font-mono font-black ${arrivalTimeLeft > 0 ? "text-amber-400" : "text-red-400"}`}>
-                            {arrivalTimeLeft > 0 ? `${Math.floor(arrivalTimeLeft / 60)}:${String(arrivalTimeLeft % 60).padStart(2, "0")}` : "Expired"}
-                         </p>
+                          </div>
+                        ))}
                       </div>
-                   </div>
-                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                   {/* NOTES SECTION */}
-                   <div className="card p-6 flex flex-col h-full border-blue-500/10">
-                      <h3 className="text-sm font-bold uppercase tracking-widest text-[var(--text-secondary)] mb-4 flex items-center gap-2">
-                        📝 Internal Notes
-                      </h3>
-                      <div className="flex-1 overflow-y-auto max-h-[200px] mb-4 space-y-3 pr-2 scrollbar-thin">
-                         {activeTicketData.notes?.length > 0 ? activeTicketData.notes.map((n, i) => (
-                           <div key={i} className="bg-white/5 p-3 rounded-xl border border-white/5">
-                              <p className="text-sm text-[var(--text-primary)]">{n.content}</p>
-                              <div className="flex justify-between mt-2 opacity-50 text-[10px]">
-                                 <span>By {n.author?.fullName || "Staff"}</span>
-                                 <span>{new Date(n.createdAt).toLocaleTimeString()}</span>
-                              </div>
-                           </div>
-                         )) : (
-                           <p className="text-xs text-[var(--text-secondary)] italic text-center py-4">No notes for this ticket.</p>
-                         )}
+                    </Card>
+                  )}
+
+                  {/* KPI ROW */}
+                  <Motion.div
+                    variants={staggerContainer}
+                    initial="hidden"
+                    animate="visible"
+                    className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4"
+                  >
+                    <StatCard label="Waiting" value={stats.waiting} icon={Users} tone="orange" />
+                    <StatCard label="On Hold" value={stats.onHold} icon={Coffee} tone="warning" />
+                    <StatCard label="Serving" value={stats.serving} icon={Activity} tone="navy" />
+                    <StatCard
+                      label="Completed"
+                      value={stats.served}
+                      icon={CheckCircle2}
+                      tone="success"
+                    />
+                    <StatCard label="Total Today" value={stats.total} icon={Clock} tone="info" />
+                  </Motion.div>
+
+                  {/* NOW SERVING + ACTION BAR */}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                    <Card className="lg:col-span-7 overflow-hidden flex flex-col">
+                      <div className="bg-[#02324D] text-white p-7 sm:p-9 text-center flex-1 flex flex-col items-center justify-center">
+                        <p className="text-xs font-bold uppercase tracking-[0.22em] text-white/65">
+                          Currently Serving
+                        </p>
+                        <h2 className="mt-3 font-display text-6xl sm:text-7xl font-extrabold tracking-tight tabular-nums">
+                          {currentTicket || (
+                            <span className="text-white/25">IDLE</span>
+                          )}
+                        </h2>
+                        {activeTicketData?.user?.fullName && (
+                          <p className="mt-2 text-sm text-white/80">
+                            {activeTicketData.user.fullName}
+                          </p>
+                        )}
+                        {emergencyActive && (
+                          <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-red-500/20 border border-red-400/40 px-4 py-1 text-xs font-bold text-red-200">
+                            <Flame size={14} /> Emergency Priority Mode Active
+                          </div>
+                        )}
                       </div>
-                      <div className="flex gap-2">
-                         <input 
-                           placeholder="Add a private note..." 
-                           value={note}
-                           onChange={(e) => setNote(e.target.value)}
-                           className="input-field py-2 text-sm flex-1"
-                         />
-                         <button onClick={handleAddNote} className="btn-primary py-2 px-4 text-xs">Add</button>
+
+                      <div className="p-5 bg-[var(--surface-card)] border-t border-[var(--border-color)] flex flex-wrap items-center justify-center gap-3">
+                        <Button
+                          variant="primary"
+                          size="lg"
+                          onClick={handleCallNext}
+                          disabled={stats.waiting === 0 || emergencyActive}
+                        >
+                          Call Next <ArrowRight size={16} />
+                        </Button>
+
+                        {emergencyActive ? (
+                          <Button variant="navy" size="lg" onClick={handleEndEmergency}>
+                            <CheckCircle2 size={16} /> Resolve Emergency
+                          </Button>
+                        ) : (
+                          <>
+                            <Button
+                              variant="navy"
+                              size="lg"
+                              onClick={handleStartVideoCall}
+                              disabled={!activeTicketData?._id}
+                            >
+                              <Video size={16} /> Video Call
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="lg"
+                              onClick={handleCompleteTicket}
+                              loading={completing}
+                              disabled={!currentTicket}
+                            >
+                              Complete Ticket
+                            </Button>
+                          </>
+                        )}
+
+                        {activeTicketData && (
+                          <Button
+                            variant="dangerOutline"
+                            size="lg"
+                            onClick={handleMarkNoShow}
+                            disabled={arrivalTimeLeft > 0}
+                            title={
+                              arrivalTimeLeft > 0
+                                ? "Available after the 5-minute arrival window expires"
+                                : "Mark ticket as no-show"
+                            }
+                          >
+                            No-Show{" "}
+                            {arrivalTimeLeft > 0 &&
+                              `(${Math.floor(arrivalTimeLeft / 60)}:${String(
+                                arrivalTimeLeft % 60
+                              ).padStart(2, "0")})`}
+                          </Button>
+                        )}
                       </div>
-                   </div>
+                    </Card>
 
-                   {/* TRANSFER SECTION */}
-                   <div className="card p-6 border-purple-500/10">
-                      <h3 className="text-sm font-bold uppercase tracking-widest text-[var(--text-secondary)] mb-4 flex items-center gap-2">
-                        🚀 Transfer Ticket
-                      </h3>
-                      <div className="space-y-4">
-                         <div>
-                            <label className="text-[10px] uppercase font-bold opacity-50 mb-1 block">Target Department</label>
-                            <select 
-                              value={selectedDept}
-                              onChange={(e) => setSelectedDept(e.target.value)}
-                              className="input-field text-sm py-2"
-                            >
-                               <option value="">Select Department...</option>
-                               {departments.filter(d => d._id !== staff?.department?._id).map(d => (
-                                 <option key={d._id} value={d._id}>{d.name}</option>
-                               ))}
-                            </select>
-                         </div>
+                    {/* LIVE ACTIVITY FEED */}
+                    <Card className="lg:col-span-5 overflow-hidden flex flex-col">
+                      <CardHeader
+                        title="Live Activity Feed"
+                        description="Real-time department events"
+                      />
+                      <div className="p-5 flex-1 overflow-y-auto max-h-[340px] custom-scrollbar">
+                        {activityFeed.length === 0 ? (
+                          <p className="text-xs text-[var(--text-tertiary)] text-center py-10">
+                            Queue activity will appear here as tickets move.
+                          </p>
+                        ) : (
+                          <ul className="divide-y divide-[var(--border-color)]">
+                            {activityFeed.map((act) => (
+                              <li
+                                key={act.id}
+                                className="py-2.5 flex items-center justify-between gap-3 text-sm"
+                              >
+                                <span className="text-[var(--text-primary)]">
+                                  {act.message}
+                                </span>
+                                <span className="text-xs text-[var(--text-tertiary)] shrink-0 font-mono">
+                                  {act.time}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </Card>
+                  </div>
 
-                         <div>
-                            <label className="text-[10px] uppercase font-bold opacity-50 mb-1 block">Queue Position</label>
-                            <select 
-                              value={targetPos}
-                              onChange={(e) => setTargetPos(e.target.value)}
-                              className="input-field text-sm py-2"
-                            >
-                               <option value="">End of Queue (Standard)</option>
-                               <option value="1">1st Position (Priority)</option>
-                               <option value="2">2nd Position (Fast-track)</option>
-                            </select>
-                         </div>
+                  {/* ACTIVE TICKET NOTES & TRANSFER */}
+                  {activeTicketData && (
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                      <Card className="overflow-hidden flex flex-col">
+                        <CardHeader
+                          title="Internal Ticket Notes"
+                          description={`Private notes for #${activeTicketData.ticketNumber}`}
+                        />
+                        <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                          <div className="space-y-2.5 max-h-48 overflow-y-auto custom-scrollbar">
+                            {activeTicketData.notes?.length > 0 ? (
+                              activeTicketData.notes.map((n, i) => (
+                                <div
+                                  key={i}
+                                  className="rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-color)] p-3"
+                                >
+                                  <p className="text-sm text-[var(--text-primary)]">
+                                    {n.content}
+                                  </p>
+                                  <div className="flex justify-between mt-1.5 text-[11px] text-[var(--text-tertiary)]">
+                                    <span>{n.author?.fullName || "Staff"}</span>
+                                    <span>
+                                      {new Date(n.createdAt).toLocaleTimeString([], {
+                                        hour: "2-digit",
+                                        minute: "2-digit",
+                                      })}
+                                    </span>
+                                  </div>
+                                </div>
+                              ))
+                            ) : (
+                              <p className="text-xs text-[var(--text-tertiary)] text-center py-6">
+                                No internal notes recorded for this ticket.
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex gap-2">
+                            <input
+                              placeholder="Add an internal note…"
+                              value={note}
+                              onChange={(e) => setNote(e.target.value)}
+                              className="cf-input text-sm"
+                            />
+                            <Button variant="navy" onClick={handleAddNote}>
+                              Add
+                            </Button>
+                          </div>
+                        </div>
+                      </Card>
 
-                         <div>
-                            <label className="text-[10px] uppercase font-bold opacity-50 mb-1 block">Internal Note (Private)</label>
-                            <textarea 
-                              placeholder="Reason for transfer (e.g. Paid fees, needs stamp)..." 
+                      <Card className="overflow-hidden">
+                        <CardHeader
+                          title="Transfer Ticket"
+                          description="Route this ticket to another department queue"
+                          action={<ArrowRightLeft size={16} className="text-[#F36621]" />}
+                        />
+                        <div className="p-5 space-y-3.5">
+                          <div className="grid sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                                Target Department
+                              </label>
+                              <select
+                                value={selectedDept}
+                                onChange={(e) => setSelectedDept(e.target.value)}
+                                className="cf-input text-sm"
+                              >
+                                <option value="">Select department…</option>
+                                {departments
+                                  .filter((d) => d._id !== staff?.department?._id)
+                                  .map((d) => (
+                                    <option key={d._id} value={d._id}>
+                                      {d.name}
+                                    </option>
+                                  ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                                Target Position
+                              </label>
+                              <select
+                                value={targetPos}
+                                onChange={(e) => setTargetPos(e.target.value)}
+                                className="cf-input text-sm"
+                              >
+                                <option value="">End of Queue (Standard)</option>
+                                <option value="1">1st Position (Priority)</option>
+                                <option value="2">2nd Position (Fast-track)</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                              Transfer Note (private)
+                            </label>
+                            <textarea
+                              rows={2}
+                              placeholder="Reason for transfer…"
                               value={transferNote}
                               onChange={(e) => setTransferNote(e.target.value)}
-                              className="input-field text-sm py-2 min-h-[80px]"
+                              className="cf-input resize-none text-sm"
                             />
-                         </div>
+                          </div>
 
-                         <button 
-                           onClick={handleTransfer}
-                           disabled={!selectedDept}
-                           className="btn-secondary w-full py-3 text-sm border-purple-500/20 hover:bg-purple-500/10 text-purple-400 font-bold"
-                         >
+                          <Button
+                            variant="navy"
+                            className="w-full"
+                            onClick={handleTransfer}
+                            disabled={!selectedDept}
+                          >
                             Confirm Transfer
-                         </button>
-                      </div>
-                   </div>
-                            </div>
+                          </Button>
+                        </div>
+                      </Card>
+                    </div>
+                  )}
+
+                  {/* FULL QUEUE TABLE */}
+                  <Card className="overflow-hidden">
+                    <CardHeader
+                      title="Active Department Queue"
+                      description="All waiting, serving, and on-hold tickets in priority order"
+                      action={<Badge tone="navy">{allTickets.length} active</Badge>}
+                    />
+                    <div className="overflow-x-auto">
+                      <table className="cf-table">
+                        <thead>
+                          <tr>
+                            <th>Ticket</th>
+                            <th>Student / Visitor</th>
+                            <th>Status</th>
+                            <th>Position</th>
+                            <th>Joined</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {allTickets.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={5}
+                                className="text-center py-10 text-[var(--text-secondary)]"
+                              >
+                                The queue is currently empty.
+                              </td>
+                            </tr>
+                          ) : (
+                            allTickets.map((t) => (
+                              <tr key={t._id}>
+                                <td className="font-bold">{t.ticketNumber}</td>
+                                <td>
+                                  <p className="font-semibold text-[var(--text-primary)]">
+                                    {t.studentName || "Guest"}
+                                  </p>
+                                  <p className="text-xs text-[var(--text-tertiary)]">
+                                    {t.studentID || "GUEST"}
+                                  </p>
+                                </td>
+                                <td>
+                                  <Badge
+                                    tone={
+                                      t.status === "serving"
+                                        ? "orange"
+                                        : t.status === "hold"
+                                        ? "warning"
+                                        : "info"
+                                    }
+                                    className="capitalize"
+                                  >
+                                    {t.status}
+                                  </Badge>
+                                </td>
+                                <td className="font-mono text-xs text-[var(--text-secondary)]">
+                                  {t.status === "waiting"
+                                    ? `#${t.waitingPosition}`
+                                    : t.status === "serving"
+                                    ? "SERVING"
+                                    : "HOLD"}
+                                </td>
+                                <td className="text-xs text-[var(--text-secondary)]">
+                                  {new Date(t.joinedAt).toLocaleTimeString([], {
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </Card>
                 </div>
               )}
 
-               {/* STATS */}
-               <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-                  <div className="card text-center py-6">
-                     <p className="text-xs uppercase text-[var(--text-secondary)]">Waiting</p>
-                     <p className="text-3xl font-bold text-[var(--accent-primary)]">{stats.waiting}</p>
-                  </div>
-                  <div className="card text-center py-6 border-yellow-500/20">
-                     <p className="text-xs uppercase text-yellow-600">On Hold</p>
-                     <p className="text-3xl font-bold text-yellow-500">{stats.onHold}</p>
-                  </div>
-                  <div className="card text-center py-6 border-purple-500/20">
-                     <p className="text-xs uppercase text-purple-600">Serving</p>
-                     <p className="text-3xl font-bold text-purple-500">{stats.serving}</p>
-                  </div>
-                  <div className="card text-center py-6">
-                     <p className="text-xs uppercase text-[var(--text-secondary)]">Served</p>
-                     <p className="text-3xl font-bold text-green-500">{stats.served}</p>
-                  </div>
-                  <div className="card text-center py-6">
-                     <p className="text-xs uppercase text-[var(--text-secondary)]">Total</p>
-                     <p className="text-3xl font-bold text-[var(--text-primary)]">{stats.total}</p>
-                  </div>
-               </div>
+              {/* ==================== TAB: SUPPORT REQUESTS ==================== */}
+              {activeTab === "helpdesk" && (
+                <div className="space-y-6">
+                  <PageHeader
+                    eyebrow="Department Service Requests"
+                    title="Student Support Requests"
+                    description="Review, filter, and respond to service requests assigned to your department."
+                    actions={
+                      <Badge tone="orange">
+                        {openSupportCount} open / in progress
+                      </Badge>
+                    }
+                  />
 
-               {/* FULL QUEUE OVERVIEW (Detailed List) */}
-               <div className="card p-0 overflow-hidden border-blue-500/10">
-                  <div className="p-6 border-b border-white/5 flex justify-between items-center">
-                     <h3 className="text-sm font-bold uppercase tracking-widest text-[var(--text-secondary)] flex items-center gap-2">
-                       📋 Full Queue Overview
-                     </h3>
-                     <span className="text-[10px] font-black bg-[var(--accent-primary)]/10 text-[var(--accent-primary)] px-2 py-1 rounded-full">
-                        {allTickets.length} ACTIVE TICKETS
-                     </span>
-                  </div>
-                  <div className="overflow-x-auto">
-                     <table className="w-full text-left text-sm">
-                        <thead className="bg-white/5 text-[var(--text-secondary)] font-bold border-b border-white/5">
-                           <tr>
-                              <th className="px-6 py-4">Ticket</th>
-                              <th className="px-6 py-4">Student</th>
-                              <th className="px-6 py-4">Status</th>
-                              <th className="px-6 py-4">Position</th>
-                              <th className="px-6 py-4">Time</th>
-                           </tr>
-                        </thead>
-                        <tbody className="divide-y divide-white/5">
-                           {allTickets.length > 0 ? allTickets.map((t) => (
-                              <tr key={t._id} className={`hover:bg-white/5 transition-colors ${t.ticketNumber === currentTicket ? 'bg-[var(--accent-primary)]/5' : ''}`}>
-                                 <td className="px-6 py-4 font-black text-[var(--text-primary)]">{t.ticketNumber}</td>
-                                 <td className="px-6 py-4">
-                                    <div className="flex flex-col">
-                                       <span className="font-bold">{t.studentName || "Guest"}</span>
-                                       <span className="text-[10px] opacity-40">{t.studentID || "GUEST"}</span>
-                                    </div>
-                                 </td>
-                                 <td className="px-6 py-4">
-                                    <div className="flex flex-col gap-1">
-                                       <span className={`px-2 py-1 rounded text-[10px] font-black uppercase inline-block w-fit ${
-                                          t.status === 'serving' ? 'bg-purple-500/10 text-purple-500' :
-                                          t.status === 'hold' ? 'bg-amber-500/10 text-amber-500' :
-                                          t.status === 'waiting' ? 'bg-blue-500/10 text-blue-500' :
-                                          'bg-slate-500/10 text-slate-500'
-                                       }`}>
-                                          {t.status}
-                                       </span>
-                                       {t.status === 'hold' && t.holdAt && (
-                                          <span className="text-[9px] text-amber-600 font-bold flex items-center gap-1">
-                                             <Clock size={10} /> {Math.floor((new Date() - new Date(t.holdAt)) / 60000)}m away
-                                          </span>
-                                       )}
-                                    </div>
-                                 </td>
-                                 <td className="px-6 py-4 font-mono text-[var(--text-secondary)]">
-                                    {t.status === 'waiting' ? `#${t.waitingPosition}` : t.status === 'serving' ? 'SERVICING' : '--'}
-                                 </td>
-                                 <td className="px-6 py-4 text-[10px] opacity-40">
-                                    {new Date(t.joinedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                 </td>
-                              </tr>
-                           )) : (
-                              <tr>
-                                 <td colSpan={5} className="px-6 py-10 text-center text-[var(--text-secondary)] italic">
-                                    The queue is currently empty.
-                                 </td>
-                              </tr>
-                           )}
-                        </tbody>
-                     </table>
-                  </div>
-               </div>
-
-                {/* ACTIVITY FEED */}
-                <div className="card p-6 border-blue-500/10">
-                   <h3 className="text-sm font-bold uppercase tracking-widest text-[var(--text-secondary)] mb-4 flex items-center gap-2">
-                     📡 Live Activity Feed
-                   </h3>
-                   <div className="space-y-3">
-                      <AnimatePresence initial={false}>
-                        {activityFeed.length > 0 ? activityFeed.map(act => (
-                          <motion.div 
-                            key={act.id} 
-                            initial={{ opacity: 0, x: -20 }}
-                            animate={{ opacity: 1, x: 0 }}
-                            exit={{ opacity: 0, scale: 0.95 }}
-                            className="flex justify-between items-center text-sm border-b border-white/5 pb-2 last:border-0"
+                  <Card className="overflow-hidden">
+                    <CardHeader
+                      title={`Assigned Requests (${filteredSupportRequests.length})`}
+                      description="Select any request to inspect full history, update status, and send a response"
+                      action={
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="relative w-full sm:w-56">
+                            <Search
+                              size={14}
+                              className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)] pointer-events-none"
+                            />
+                            <input
+                              value={supportSearch}
+                              onChange={(e) => setSupportSearch(e.target.value)}
+                              placeholder="Search Ref ID, subject, student…"
+                              className="cf-input !min-h-9 !py-1.5 !pl-8 text-xs"
+                            />
+                          </div>
+                          <select
+                            value={supportStatusFilter}
+                            onChange={(e) => setSupportStatusFilter(e.target.value)}
+                            aria-label="Filter requests by status"
+                            className="cf-input !w-auto !min-h-9 !py-1.5 text-xs"
                           >
-                             <span className="text-[var(--text-primary)]">{act.message}</span>
-                             <span className="text-xs opacity-40">{act.time}</span>
-                          </motion.div>
-                        )) : (
-                          <p className="text-xs text-[var(--text-secondary)] italic text-center py-2">No recent activity.</p>
-                        )}
-                      </AnimatePresence>
-                   </div>
-                </div>
-
-             
-
-           </div>
-        )}
-
-
-        {/* TAB: STUDENT HELPDESK */}
-        {activeTab === "helpdesk" && (
-           <div className="animate-fade-in space-y-6">
-              <div className="card p-6 border-cyan-500/20 bg-cyan-500/5">
-                 <h3 className="text-xl font-black text-[var(--text-primary)]">Student problems</h3>
-                 <p className="text-sm text-[var(--text-secondary)] mt-1">Review requests and solve them remotely whenever possible. Ask the student to visit only when necessary.</p>
-              </div>
-              {supportRequests.length === 0 && <div className="card p-10 text-center text-[var(--text-secondary)]">No student support requests yet.</div>}
-              {supportRequests.map((request) => (
-                <div key={request._id} className="card p-6 border-white/10 space-y-4">
-                   <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
-                      <div><h4 className="text-lg font-black text-[var(--text-primary)]">{request.subject}</h4><p className="text-xs text-[var(--text-secondary)] mt-1">{request.student?.fullName} · {request.student?.email} · {new Date(request.createdAt).toLocaleString()}</p></div>
-                      <span className="rounded-full px-3 py-1 text-[10px] font-black uppercase tracking-widest bg-white/10 text-[var(--text-secondary)]">{request.status.replace("-", " ")}</span>
-                   </div>
-                   <p className="text-sm text-[var(--text-primary)] whitespace-pre-wrap">{request.description}</p>
-                   {request.staffResponse && <p className="text-sm text-emerald-400">Previous response: {request.staffResponse}</p>}
-                   <textarea value={supportReply[request._id] || ""} onChange={(event) => setSupportReply((current) => ({ ...current, [request._id]: event.target.value }))} rows={3} placeholder="Write instructions or explain what the student should do..." className="input-field w-full resize-none" />
-                   <div className="flex flex-wrap gap-2">
-                      <button onClick={() => handleSupportUpdate(request._id, "in-progress")} className="rounded-xl bg-amber-500/10 px-4 py-2 text-xs font-black text-amber-300">Start review</button>
-                      <button onClick={() => handleSupportUpdate(request._id, "resolved")} className="rounded-xl bg-emerald-500/10 px-4 py-2 text-xs font-black text-emerald-300">Resolved remotely</button>
-                      <button onClick={() => handleSupportUpdate(request._id, "visit-required")} className="rounded-xl bg-red-500/10 px-4 py-2 text-xs font-black text-red-300">Ask student to visit</button>
-                      <button onClick={() => handleSupportUpdate(request._id, "closed")} className="rounded-xl bg-white/10 px-4 py-2 text-xs font-black text-[var(--text-secondary)]">Close request</button>
-                   </div>
-                </div>
-              ))}
-           </div>
-        )}
-
-
-        {/* TAB: APPOINTMENTS */}
-        {activeTab === "appointments" && (
-           <div className="animate-fade-in space-y-8">
-              <div className="card p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 border-blue-500/10">
-                 <div>
-                    <h3 className="text-lg font-bold text-[var(--text-primary)]">Scheduled Appointments</h3>
-                    <p className="text-sm text-[var(--text-secondary)]">Manage upcoming student visits for your department.</p>
-                 </div>
-                 <div className="flex items-center gap-2 bg-white/5 p-2 rounded-xl border border-white/5">
-                    <Calendar size={18} className="text-[var(--accent-primary)]" />
-                    <input 
-                      type="date" 
-                      value={selectedDate}
-                      onChange={(e) => setSelectedDate(e.target.value)}
-                      className="bg-transparent border-none text-[var(--text-primary)] text-sm focus:ring-0"
+                            <option value="all">All Statuses</option>
+                            <option value="open">Open</option>
+                            <option value="in-progress">In Progress</option>
+                            <option value="visit-required">Visit Required</option>
+                            <option value="resolved">Resolved</option>
+                            <option value="closed">Closed</option>
+                          </select>
+                          <select
+                            value={supportCategoryFilter}
+                            onChange={(e) => setSupportCategoryFilter(e.target.value)}
+                            aria-label="Filter requests by category"
+                            className="cf-input !w-auto !min-h-9 !py-1.5 text-xs"
+                          >
+                            <option value="all">All Categories</option>
+                            <option value="term-registration">Term Registration</option>
+                            <option value="college-email">College Email</option>
+                            <option value="erp">ERP</option>
+                            <option value="documents">Documents</option>
+                            <option value="other">Other</option>
+                          </select>
+                        </div>
+                      }
                     />
-                 </div>
-              </div>
 
-              <div className="grid grid-cols-1 gap-4">
-                 {appointments.length > 0 ? appointments.map((appt) => (
-                    <div key={appt._id} className="card p-6 flex flex-col md:flex-row md:items-center justify-between gap-6 hover:border-[var(--accent-primary)]/30 transition-all group">
-                       <div className="flex items-center gap-6">
-                          <div className="w-16 h-16 bg-[var(--accent-primary)]/10 rounded-2xl flex flex-col items-center justify-center border border-[var(--accent-primary)]/20">
-                             <Clock size={20} className="text-[var(--accent-primary)] mb-1" />
-                             <span className="text-xs font-black text-[var(--accent-primary)]">{appt.timeSlot}</span>
-                          </div>
-                          <div>
-                             <h4 className="text-lg font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-primary)] transition-colors">
-                                {appt.user?.fullName || "Unknown Student"}
-                             </h4>
-                             <p className="text-sm text-[var(--text-secondary)] flex items-center gap-2 mt-1">
-                                <span className="opacity-60">Purpose:</span> {appt.purpose}
-                             </p>
-                             <div className="flex items-center gap-3 mt-2">
-                                <span className="text-[10px] uppercase font-bold tracking-widest px-2 py-0.5 rounded bg-white/5 text-[var(--text-secondary)] border border-white/5">
-                                   ID: {appt.user?.studentID || "N/A"}
-                                </span>
-                             </div>
-                          </div>
-                       </div>
-                       
-                       <div className="flex items-center gap-4">
-                          <div className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold ${
-                             appt.status === 'checked-in' 
-                             ? "bg-green-500/10 text-green-500 border border-green-500/20" 
-                             : appt.status === 'booked'
-                             ? "bg-blue-500/10 text-blue-500 border border-blue-500/20"
-                             : "bg-red-500/10 text-red-500 border border-red-500/20"
-                          }`}>
-                             {appt.status === 'checked-in' ? <CheckCircle size={16} /> : appt.status === 'booked' ? <Clock size={16} /> : <XCircle size={16} />}
-                             <span className="capitalize">{appt.status.replace('-', ' ')}</span>
-                          </div>
-                       </div>
-                    </div>
-                 )) : (
-                    <div className="card p-12 text-center border-dashed">
-                       <div className="bg-white/5 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4">
-                          <Calendar size={32} className="text-[var(--text-secondary)] opacity-20" />
-                       </div>
-                       <h4 className="text-[var(--text-primary)] font-bold">No Appointments Found</h4>
-                       <p className="text-[var(--text-secondary)] text-sm mt-1">There are no appointments scheduled for this date.</p>
-                    </div>
-                 )}
-              </div>
-           </div>
-        )}
-
-
-        {/* TAB: EMERGENCY HISTORY */}
-        {activeTab === "history" && (
-           <div className="animate-fade-in space-y-8">
-              <div className="card p-0 overflow-hidden border-red-500/10">
-                 <h3 className="p-6 font-bold border-b border-[var(--glass-border)] flex items-center gap-3">
-                    <RotateCcw className="text-red-500" /> All Emergency Requests
-                 </h3>
-                 <div className="overflow-x-auto">
-                    <table className="w-full text-left text-sm">
-                       <thead className="bg-[var(--bg-secondary)] border-b border-[var(--glass-border)] text-[var(--text-secondary)]">
-                          <tr>
-                             <th className="px-6 py-4">Student</th>
-                             <th className="px-6 py-4">Reason</th>
-                             <th className="px-6 py-4">Status</th>
-                             <th className="px-6 py-4">Date</th>
-                             <th className="px-6 py-4">Actions</th>
-                          </tr>
-                       </thead>
-                       <tbody className="divide-y divide-[var(--glass-border)]">
-                          {allEmergencies.length === 0 ? <tr><td colSpan={5} className="p-6 text-center text-[var(--text-secondary)]">No history.</td></tr> : 
-                            allEmergencies.map(e => (
-                               <tr key={e._id} className="hover:bg-white/5 transition-colors">
-                                  <td className="px-6 py-4">
-                                     <div className="font-bold text-[var(--text-primary)]">{e.student?.name}</div>
-                                     <div className="text-[10px] opacity-40 uppercase tracking-tighter">{e.student?.email}</div>
+                    {filteredSupportRequests.length === 0 ? (
+                      <div className="p-8">
+                        <EmptyState
+                          icon={HelpCircle}
+                          title={
+                            supportRequests.length === 0
+                              ? "No student support requests yet"
+                              : "No requests match your filters"
+                          }
+                          description={
+                            supportRequests.length === 0
+                              ? "Incoming service requests for your department will appear here in real time."
+                              : "Adjust your search query or status/category filter."
+                          }
+                          className="!border-0 !shadow-none"
+                        />
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="cf-table">
+                          <thead>
+                            <tr>
+                              <th>Reference ID</th>
+                              <th>Subject</th>
+                              <th>Student</th>
+                              <th>Category</th>
+                              <th>Status</th>
+                              <th>Updated</th>
+                              <th className="text-right">Action</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {filteredSupportRequests.map((request) => {
+                              const statusMeta =
+                                REQUEST_STATUS_META[request.status] ||
+                                REQUEST_STATUS_META.open;
+                              return (
+                                <tr
+                                  key={request._id}
+                                  onClick={() => handleOpenSupportDetails(request)}
+                                  className="cursor-pointer"
+                                >
+                                  <td className="font-mono text-xs font-bold text-[#02324D] dark:text-sky-300 whitespace-nowrap">
+                                    {request.referenceId}
                                   </td>
-                                  <td className="px-6 py-4 max-w-xs">
-                                     <p className="truncate text-[var(--text-secondary)]" title={e.reason}>{e.reason}</p>
+                                  <td>
+                                    <p className="font-semibold text-[var(--text-primary)] max-w-xs truncate">
+                                      {request.subject}
+                                    </p>
+                                    {request.responses?.length > 0 && (
+                                      <p className="text-[11px] text-[var(--text-secondary)] inline-flex items-center gap-1 mt-0.5">
+                                        <MessageSquare size={11} className="text-[#F36621]" />
+                                        {request.responses.length}{" "}
+                                        {request.responses.length === 1
+                                          ? "response"
+                                          : "responses"}
+                                      </p>
+                                    )}
                                   </td>
-                                  <td className="px-6 py-4">
-                                    <span className={`px-2 py-1 rounded text-[10px] font-black uppercase ${
-                                      e.status === 'resolved' ? 'bg-green-500/10 text-green-500' : 
-                                      e.status === 'rejected' ? 'bg-red-500/10 text-red-500' : 
-                                      e.status === 'active' ? 'bg-yellow-500/10 text-yellow-500' : 
-                                      'bg-slate-500/10 text-slate-500'
-                                    }`}>
-                                       {e.status}
+                                  <td>
+                                    <p className="font-medium text-xs text-[var(--text-primary)]">
+                                      {request.student?.fullName || "Student"}
+                                    </p>
+                                    <p className="text-[11px] text-[var(--text-tertiary)]">
+                                      {request.student?.email || ""}
+                                    </p>
+                                  </td>
+                                  <td className="text-xs text-[var(--text-secondary)]">
+                                    {CATEGORY_LABELS[request.category] || request.category}
+                                  </td>
+                                  <td>
+                                    <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
+                                  </td>
+                                  <td className="text-xs text-[var(--text-secondary)] whitespace-nowrap">
+                                    {new Date(
+                                      request.lastActivityAt ||
+                                        request.updatedAt ||
+                                        request.createdAt
+                                    ).toLocaleString([], {
+                                      dateStyle: "short",
+                                      timeStyle: "short",
+                                    })}
+                                  </td>
+                                  <td className="text-right">
+                                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#F36621]">
+                                      Manage <ArrowUpRight size={13} />
                                     </span>
                                   </td>
-                                  <td className="px-6 py-4 text-xs opacity-60">
-                                     {new Date(e.createdAt).toLocaleString()}
-                                  </td>
-                                  <td className="px-6 py-4">
-                                     <div className="flex gap-3">
-                                        {e.proof && (
-                                           <a 
-                                             href={`${import.meta.env.VITE_API_URL.replace("/api", "")}${e.proof}`} 
-                                             target="_blank" 
-                                             rel="noreferrer"
-                                             className="text-[var(--accent-primary)] font-bold text-xs hover:underline flex items-center gap-1"
-                                           >
-                                              <Info size={12} /> View Proof
-                                           </a>
-                                        )}
-                                     </div>
-                                  </td>
-                               </tr>
-                            ))
-                          }
-                       </tbody>
-                    </table>
-                 </div>
-              </div>
-           </div>
-        )}
-
-        {/* TAB 2: SETTINGS */}
-        {activeTab === "settings" && (
-           <div className="animate-fade-in max-w-2xl mx-auto space-y-8">
-              
-              <div className="card p-8 flex items-center justify-between border-blue-500/20">
-                 <div>
-                    <h3 className="text-lg font-bold text-[var(--text-primary)]">Pause Queue (Break)</h3>
-                    <p className={`text-sm mt-1 font-medium ${isPaused ? "text-yellow-500" : "text-[var(--text-secondary)]"}`}>
-                       {isPaused ? "Queue is currently paused" : "Queue is active"}
-                    </p>
-                 </div>
-                 <button onClick={handleTogglePause} className={`px-6 py-3 rounded-xl font-bold transition-all ${isPaused ? "bg-blue-600 text-white hover:bg-blue-700" : "bg-white/5 text-[var(--text-primary)] border border-[var(--glass-border)] hover:bg-white/10"}`}>
-                    {isPaused ? "Resume Queue" : "Pause for Break"}
-                 </button>
-              </div>
-
-              <div className="card p-8">
-                 <h3 className="text-lg font-bold text-[var(--text-primary)] mb-4">Extend Queue Limit</h3>
-                 <p className="text-sm text-[var(--text-secondary)] mb-6">Increase the maximum number of tickets allowed for today.</p>
-                 <div className="flex gap-4">
-                    <input 
-                      type="number" 
-                      placeholder="Amount to add" 
-                      value={increaseBy} 
-                      onChange={(e) => setIncreaseBy(e.target.value)}
-                      className="input-field" 
-                    />
-                    <button onClick={handleIncreaseLimit} className="btn-primary">Add</button>
-                 </div>
-              </div>
-
-              <div className="card p-8 border-purple-500/20">
-                 <div className="flex items-center gap-3 mb-4">
-                    <div className="w-10 h-10 bg-purple-500/10 rounded-xl flex items-center justify-center border border-purple-500/20">
-                       <Megaphone size={20} className="text-purple-500" />
-                    </div>
-                    <h3 className="text-lg font-bold text-[var(--text-primary)]">Department Broadcast</h3>
-                 </div>
-                 <p className="text-sm text-[var(--text-secondary)] mb-6">Send an announcement to all students currently in your queue.</p>
-                 <div className="space-y-4">
-                    <textarea 
-                      placeholder="Type your message here..." 
-                      value={broadcastMsg} 
-                      onChange={(e) => setBroadcastMsg(e.target.value)}
-                      className="input-field min-h-[100px] resize-none" 
-                    />
-                    <button 
-                      onClick={handleSendBroadcast} 
-                      disabled={!broadcastMsg.trim()}
-                      className="btn-primary w-full bg-purple-600 hover:bg-purple-700 border-none flex items-center justify-center gap-2"
-                    >
-                       <Megaphone size={18} />
-                       Send Broadcast
-                    </button>
-                 </div>
-              </div>
-           </div>
-        )}
-
-
-        {/* TAB 3: QR GENERATOR */}
-        {activeTab === "qr" && (
-           <div className="animate-fade-in max-w-md mx-auto text-center">
-              <div className="card p-12">
-                 <h3 className="text-xl font-bold text-[var(--text-primary)] mb-8">Department QR Code</h3>
-                 
-                 {qrData ? (
-                   <div className="space-y-6">
-                      <div className="bg-white p-4 rounded-2xl inline-block">
-                         <img src={qrData.qrCode} alt="QR Code" className="w-64 h-64 object-contain" />
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
                       </div>
-                      <p className="text-xs text-[var(--text-secondary)] break-all font-mono bg-[var(--bg-secondary)] p-3 rounded-lg select-all">
-                        {qrData.joinUrl}
-                      </p>
-                   </div>
-                 ) : (
-                    <div className="py-12">
-                       <p className="text-[var(--text-secondary)] mb-6">Generate a QR code for students to join quickly.</p>
-                       <button 
-                         onClick={handleGenerateQR}
-                         disabled={qrLoading} 
-                         className="btn-primary w-full"
-                        >
-                         {qrLoading ? "Generating..." : "Generate QR Code"}
-                       </button>
+                    )}
+                  </Card>
+
+                  <RequestDetailDrawer
+                    request={selectedSupportRequest}
+                    onClose={() => setSelectedSupportRequest(null)}
+                    mode="staff"
+                    onStaffUpdate={handleSupportUpdate}
+                    onTransfer={async (reqId, payload) => {
+                      const res = await transferSupportRequest(reqId, payload);
+                      toast.success(res?.message || "Request transferred successfully");
+                      setSelectedSupportRequest(null);
+                      await fetchSupportRequests();
+                    }}
+                    onRequestUpdated={(updated) => {
+                      setSelectedSupportRequest((prev) => ({
+                        ...updated,
+                        serviceDocumentRequirements:
+                          prev?.serviceDocumentRequirements || [],
+                      }));
+                      fetchSupportRequests();
+                    }}
+                    updating={updatingSupport}
+                  />
+                </div>
+              )}
+
+              {/* ==================== TAB: DEPT. SERVICES ==================== */}
+              {activeTab === "services" && (
+                <ServiceManager
+                  mode="staff"
+                  staffDepartment={staff?.department}
+                />
+              )}
+
+              {/* ==================== TAB: DEPT. INTELLIGENCE ==================== */}
+              {activeTab === "intelligence" && (
+                <ServiceIntelligenceDashboard
+                  mode="staff"
+                  staffDepartment={staff?.department}
+                />
+              )}
+
+              {/* ==================== TAB: APPOINTMENTS ==================== */}
+              {activeTab === "appointments" && (
+                <div className="space-y-6">
+                  <PageHeader
+                    eyebrow="Daily Schedule"
+                    title="Scheduled Appointments"
+                    description="Review student visits booked for your department by date."
+                    actions={
+                      <input
+                        type="date"
+                        value={selectedDate}
+                        onChange={(e) => setSelectedDate(e.target.value)}
+                        className="cf-input !w-auto text-sm"
+                      />
+                    }
+                  />
+
+                  {appointments.length === 0 ? (
+                    <EmptyState
+                      icon={Calendar}
+                      title="No appointments for this date"
+                      description="Select another date above to view scheduled student visits."
+                    />
+                  ) : (
+                    <Card className="overflow-hidden">
+                      <div className="overflow-x-auto">
+                        <table className="cf-table">
+                          <thead>
+                            <tr>
+                              <th>Time Slot</th>
+                              <th>Student</th>
+                              <th>Purpose</th>
+                              <th>Status</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {appointments.map((appt) => (
+                              <tr key={appt._id}>
+                                <td className="font-mono font-bold text-[#02324D] dark:text-sky-300">
+                                  {appt.timeSlot}
+                                </td>
+                                <td>
+                                  <p className="font-semibold">
+                                    {appt.user?.fullName || "Unknown Student"}
+                                  </p>
+                                  <p className="text-xs text-[var(--text-tertiary)]">
+                                    {appt.user?.email || ""}
+                                  </p>
+                                </td>
+                                <td className="text-[var(--text-secondary)]">
+                                  {appt.purpose}
+                                </td>
+                                <td>
+                                  <Badge
+                                    tone={
+                                      appt.status === "checked-in"
+                                        ? "success"
+                                        : appt.status === "booked"
+                                        ? "info"
+                                        : "danger"
+                                    }
+                                    className="capitalize"
+                                  >
+                                    {appt.status === "checked-in" ? (
+                                      <CheckCircle2 size={12} />
+                                    ) : appt.status === "booked" ? (
+                                      <Clock size={12} />
+                                    ) : (
+                                      <XCircle size={12} />
+                                    )}
+                                    {appt.status.replace("-", " ")}
+                                  </Badge>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </Card>
+                  )}
+                </div>
+              )}
+
+              {/* ==================== TAB: EMERGENCY HISTORY ==================== */}
+              {activeTab === "history" && (
+                <div className="space-y-6">
+                  <PageHeader
+                    eyebrow="Priority Log"
+                    title="Emergency Request History"
+                    description="Complete record of emergency priority requests submitted to your department."
+                  />
+
+                  <Card className="overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="cf-table">
+                        <thead>
+                          <tr>
+                            <th>Student</th>
+                            <th>Reason</th>
+                            <th>Status</th>
+                            <th>Submitted</th>
+                            <th className="text-right">Proof</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {allEmergencies.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={5}
+                                className="text-center py-10 text-[var(--text-secondary)]"
+                              >
+                                No emergency requests recorded.
+                              </td>
+                            </tr>
+                          ) : (
+                            allEmergencies.map((e) => (
+                              <tr key={e._id}>
+                                <td>
+                                  <p className="font-semibold">
+                                    {e.student?.fullName || e.student?.name || "Student"}
+                                  </p>
+                                  <p className="text-xs text-[var(--text-tertiary)]">
+                                    {e.student?.email}
+                                  </p>
+                                </td>
+                                <td className="max-w-xs truncate text-[var(--text-secondary)]">
+                                  {e.reason}
+                                </td>
+                                <td>
+                                  <Badge
+                                    tone={
+                                      e.status === "resolved"
+                                        ? "success"
+                                        : e.status === "rejected"
+                                        ? "danger"
+                                        : e.status === "active"
+                                        ? "warning"
+                                        : "info"
+                                    }
+                                    className="capitalize"
+                                  >
+                                    {e.status}
+                                  </Badge>
+                                </td>
+                                <td className="text-xs text-[var(--text-secondary)]">
+                                  {new Date(e.createdAt).toLocaleString()}
+                                </td>
+                                <td className="text-right">
+                                  {e.proof ? (
+                                    <a
+                                      href={`${import.meta.env.VITE_API_URL.replace(
+                                        "/api",
+                                        ""
+                                      )}${e.proof}`}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#F36621] hover:underline"
+                                    >
+                                      View <ExternalLink size={12} />
+                                    </a>
+                                  ) : (
+                                    "—"
+                                  )}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
                     </div>
-                 )}
-              </div>
-           </div>
-        )}
-        </motion.div>
-        </AnimatePresence>
+                  </Card>
+                </div>
+              )}
 
+              {/* ==================== TAB: QUEUE CONTROLS ==================== */}
+              {activeTab === "settings" && (
+                <div className="space-y-6 max-w-2xl">
+                  <PageHeader
+                    eyebrow="Department Controls"
+                    title="Queue Settings & Broadcasts"
+                    description="Pause counter service for breaks, extend daily ticket limits, or send announcements."
+                  />
 
-        {/* TOAST MESSAGE */}
-        {message && (
-           <div className="fixed bottom-6 right-6 z-50 animate-fade-in bg-slate-900 text-white px-6 py-3 rounded-lg shadow-xl border border-white/10">
-              {message}
-           </div>
-        )}
+                  <Card className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                      <h3 className="font-display text-base font-bold text-[var(--text-primary)]">
+                        Pause Queue for Break
+                      </h3>
+                      <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                        {isPaused
+                          ? "Queue is currently paused — students see a break notice."
+                          : "Queue is actively accepting and calling tickets."}
+                      </p>
+                    </div>
+                    <Button
+                      variant={isPaused ? "primary" : "secondary"}
+                      onClick={handleTogglePause}
+                    >
+                      {isPaused ? "Resume Queue" : "Pause Queue"}
+                    </Button>
+                  </Card>
 
+                  <Card className="p-6 space-y-4">
+                    <div>
+                      <h3 className="font-display text-base font-bold text-[var(--text-primary)]">
+                        Extend Daily Queue Limit
+                      </h3>
+                      <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                        Add additional ticket capacity and reopen the queue if it reached its limit.
+                      </p>
+                    </div>
+                    <div className="flex gap-3">
+                      <input
+                        type="number"
+                        min="1"
+                        placeholder="Tickets to add (e.g. 20)"
+                        value={increaseBy}
+                        onChange={(e) => setIncreaseBy(e.target.value)}
+                        className="cf-input"
+                      />
+                      <Button variant="navy" onClick={handleIncreaseLimit}>
+                        Add Capacity
+                      </Button>
+                    </div>
+                  </Card>
+
+                  <Card className="p-6 space-y-4">
+                    <div className="flex items-center gap-3">
+                      <div className="w-9 h-9 rounded-xl bg-[#F36621]/12 text-[#F36621] flex items-center justify-center">
+                        <Megaphone size={18} />
+                      </div>
+                      <div>
+                        <h3 className="font-display text-base font-bold text-[var(--text-primary)]">
+                          Department Broadcast
+                        </h3>
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          Send a live announcement toast to all students waiting in your department.
+                        </p>
+                      </div>
+                    </div>
+                    <textarea
+                      rows={3}
+                      placeholder="Write an announcement (e.g. Counter 2 is now open for document verification)…"
+                      value={broadcastMsg}
+                      onChange={(e) => setBroadcastMsg(e.target.value)}
+                      className="cf-input resize-none"
+                    />
+                    <div className="flex justify-end">
+                      <Button
+                        variant="primary"
+                        onClick={handleSendBroadcast}
+                        disabled={!broadcastMsg.trim()}
+                      >
+                        <Send size={15} /> Send Broadcast
+                      </Button>
+                    </div>
+                  </Card>
+                </div>
+              )}
+
+              {/* ==================== TAB: QR ACCESS CODE ==================== */}
+              {activeTab === "qr" && (
+                <div className="space-y-6 max-w-md">
+                  <PageHeader
+                    eyebrow="Guest Entry"
+                    title="Department QR Access Code"
+                    description="Display this daily QR code at your counter so visitors can join the queue without signing in."
+                  />
+
+                  <Card className="p-8 text-center">
+                    {qrData ? (
+                      <div className="space-y-5">
+                        <div className="bg-white p-4 rounded-2xl border border-[var(--border-color)] inline-block shadow-xs">
+                          <img
+                            src={qrData.qrCode}
+                            alt="Department Guest Queue QR Code"
+                            className="w-60 h-60 object-contain"
+                          />
+                        </div>
+                        <p className="text-xs text-[var(--text-secondary)] break-all font-mono bg-[var(--surface-subtle)] border border-[var(--border-color)] p-3 rounded-xl select-all">
+                          {qrData.joinUrl}
+                        </p>
+                        <Button
+                          variant="secondary"
+                          className="w-full"
+                          onClick={handleGenerateQR}
+                          loading={qrLoading}
+                        >
+                          Refresh QR Code
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="py-6 space-y-5">
+                        <div className="w-14 h-14 rounded-2xl bg-[#02324D]/10 dark:bg-sky-400/15 text-[#02324D] dark:text-sky-300 flex items-center justify-center mx-auto">
+                          <QrCode size={26} />
+                        </div>
+                        <p className="text-sm text-[var(--text-secondary)]">
+                          Generate today&apos;s department QR code for walk-in visitors.
+                        </p>
+                        <Button
+                          variant="primary"
+                          className="w-full"
+                          onClick={handleGenerateQR}
+                          loading={qrLoading}
+                        >
+                          Generate Daily QR Code
+                        </Button>
+                      </div>
+                    )}
+                  </Card>
+                </div>
+              )}
+            </Motion.div>
+          </AnimatePresence>
+        </div>
       </main>
     </div>
   );

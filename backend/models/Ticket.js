@@ -113,6 +113,18 @@ const ticketSchema = new mongoose.Schema(
         transferredAt: { type: Date, default: Date.now },
       },
     ],
+
+    // Phase 9: Demo Mode isolation markers
+    isDemo: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    demoKey: {
+      type: String,
+      default: null,
+      sparse: true,
+    },
   },
   { timestamps: true }
 );
@@ -120,6 +132,7 @@ const ticketSchema = new mongoose.Schema(
 // 🚀 Optimization for Analytics & Forecasting
 ticketSchema.index({ queue: 1, createdAt: 1 });
 ticketSchema.index({ status: 1 });
+ticketSchema.index({ createdAt: -1 });
 
 const Ticket = mongoose.model("Ticket", ticketSchema);
 export default Ticket;

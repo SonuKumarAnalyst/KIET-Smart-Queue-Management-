@@ -1,28 +1,26 @@
 /* ================================
-  SERVICE WORKER – KIET Smart Queue
+  SERVICE WORKER – KIET CampusFlow
 ================================ */
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
 
-  // 🚫 DO NOT INTERCEPT API CALLS
+  // Do not intercept API calls
   if (url.pathname.startsWith("/api")) {
     return;
   }
 
-  // 🚫 DO NOT INTERCEPT PAGE NAVIGATION (THIS FIXES UI)
+  // Do not intercept page navigation
   if (event.request.mode === "navigate") {
     return;
   }
 });
 
 self.addEventListener("install", () => {
-  console.log("🟢 Service Worker installed");
   self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
-  console.log("🔵 Service Worker activated");
   event.waitUntil(self.clients.claim());
 });
 
@@ -36,11 +34,11 @@ self.addEventListener("push", (event) => {
     data = event.data.json();
   }
 
-  const title = data.title || "Queue Update";
+  const title = data.title || "KIET CampusFlow Update";
   const options = {
-    body: data.body || "Your ticket update",
-    icon: "/icon-192.png",
-    badge: "/icon-192.png",
+    body: data.body || "Your campus service ticket has an update.",
+    icon: "/assets/kiet-university-logo.jpg",
+    badge: "/assets/kiet-university-logo.jpg",
     vibrate: [300, 150, 300, 150, 300],
     data: data.url || "/",
   };

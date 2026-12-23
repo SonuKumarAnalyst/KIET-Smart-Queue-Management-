@@ -19,6 +19,11 @@ const auditLogSchema = new mongoose.Schema({
     default: null,
   },
   ipAddress: String,
+  isDemo: {
+    type: Boolean,
+    default: false,
+    index: true,
+  },
   createdAt: {
     type: Date,
     default: Date.now,

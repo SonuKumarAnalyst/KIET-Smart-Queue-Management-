@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { useLocation } from "react-router-dom";
+import { motion as Motion, AnimatePresence } from "framer-motion";
 import {
   createDepartment,
   getDepartments,
@@ -10,12 +11,53 @@ import {
   getAuditLogs,
   getStaffLoadBalancing,
 } from "../../services/admin";
-import { LayoutDashboard, Users, MessageSquare, Settings, Plus, UserPlus, BarChart3, Edit2, Trash2, X, ShieldCheck, Clock, User, Building, Scale, ArrowRight, AlertCircle, RotateCcw, CheckCircle } from "lucide-react";
+import api from "../../services/api";
+import {
+  LayoutDashboard,
+  Users,
+  MessageSquare,
+  Plus,
+  UserPlus,
+  BarChart3,
+  Edit2,
+  Trash2,
+  ShieldCheck,
+  Clock,
+  User,
+  Scale,
+  ArrowRight,
+  AlertCircle,
+  RotateCcw,
+  CheckCircle2,
+  Search,
+  Building2,
+  Compass,
+  Sparkles,
+} from "lucide-react";
+import toast from "react-hot-toast";
 import DashboardSidebar from "../../components/DashboardSidebar";
 import AdminAnalytics from "../../components/admin/AdminAnalytics";
+import ServiceManager from "../../components/services/ServiceManager";
+import ServiceIntelligenceDashboard from "../../components/intelligence/ServiceIntelligenceDashboard";
+import DemoControlsCard from "../../components/admin/DemoControlsCard";
+import {
+  Button,
+  Badge,
+  Card,
+  CardHeader,
+  StatCard,
+  Modal,
+  ConfirmDialog,
+  EmptyState,
+  PageHeader,
+} from "../../components/ui";
+import { tabTransition, staggerContainer } from "../../lib/motion";
 
 export default function AdminDashboard() {
-  const [activeTab, setActiveTab] = useState("overview");
+  const location = useLocation();
+  const [activeTab, setActiveTab] = useState(
+    () => location.state?.tab || "overview"
+  );
 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -23,6 +65,7 @@ export default function AdminDashboard() {
   const [editingDept, setEditingDept] = useState(null);
   const [editName, setEditName] = useState("");
   const [editDesc, setEditDescription] = useState("");
+  const [deletingDept, setDeletingDept] = useState(null);
 
   const [departments, setDepartments] = useState([]);
   const [staff, setStaff] = useState([]);
@@ -30,17 +73,15 @@ export default function AdminDashboard() {
   const [selectedStaff, setSelectedStaff] = useState("");
   const [selectedDepartment, setSelectedDepartment] = useState("");
 
-  const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
-
   const [search, setSearch] = useState("");
   const [feedback, setFeedback] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
-  const [loadBalancing, setLoadBalancing] = useState({ departmentLoad: [], suggestions: [] });
+  const [loadBalancing, setLoadBalancing] = useState({
+    departmentLoad: [],
+    suggestions: [],
+  });
 
-  /* =========================
-     FETCH DATA
-  ========================= */
   useEffect(() => {
     fetchDepartments();
     fetchStaff();
@@ -51,8 +92,7 @@ export default function AdminDashboard() {
 
   const fetchLoadBalancing = async () => {
     try {
-      const data = await getStaffLoadBalancing();
-      setLoadBalancing(data);
+      setLoadBalancing(await getStaffLoadBalancing());
     } catch {
       console.error("Failed to load load balancing data");
     }
@@ -60,8 +100,7 @@ export default function AdminDashboard() {
 
   const fetchAuditLogs = async () => {
     try {
-      const data = await getAuditLogs();
-      setAuditLogs(data);
+      setAuditLogs(await getAuditLogs());
     } catch {
       console.error("Failed to load audit logs");
     }
@@ -69,98 +108,105 @@ export default function AdminDashboard() {
 
   const fetchDepartments = async () => {
     try {
-      const data = await getDepartments();
-      setDepartments(data);
+      setDepartments(await getDepartments());
     } catch {
-      setMessage("Failed to load departments");
+      toast.error("Failed to load departments");
     }
   };
 
   const fetchStaff = async () => {
     try {
-      const data = await getStaffUsers();
-      setStaff(data);
+      setStaff(await getStaffUsers());
     } catch {
-      setMessage("Failed to load staff");
+      toast.error("Failed to load staff");
     }
   };
 
   const fetchFeedback = async () => {
     try {
-      const token = localStorage.getItem("token");
-      const res = await fetch("/api/admin/feedback", {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) throw new Error("Failed");
-      const data = await res.json();
-      setFeedback(data);
+      const res = await api.get("/admin/feedback");
+      setFeedback(res.data || []);
     } catch (err) {
       console.error("Feedback fetch failed", err);
     }
   };
 
-  /* =========================
-     ACTIONS
-  ========================= */
-  const handleCreateDepartment = async () => {
-    if (!name.trim()) return setMessage("Department name is required");
+  const handleCreateDepartment = async (e) => {
+    e.preventDefault();
+    if (!name.trim()) return toast.error("Department name is required.");
     try {
       setLoading(true);
       const data = await createDepartment({ name, description });
-      setMessage(data.message);
+      toast.success(data.message || "Department created.");
       setName("");
       setDescription("");
       fetchDepartments();
+      fetchAuditLogs();
     } catch (err) {
-      setMessage(err.response?.data?.message || "Error creating department");
+      toast.error(err.response?.data?.message || "Error creating department");
     } finally {
       setLoading(false);
     }
   };
 
-  const handleAssignStaff = async () => {
-    if (!selectedStaff || !selectedDepartment) return setMessage("Select both staff and department");
+  const handleAssignStaff = async (e) => {
+    e.preventDefault();
+    if (!selectedStaff || !selectedDepartment) {
+      return toast.error("Please select both a staff member and a department.");
+    }
     try {
       setLoading(true);
       const data = await assignStaffToDepartment({
         staffId: selectedStaff,
         departmentId: selectedDepartment,
       });
-      setMessage(data.message);
+      toast.success(data.message || "Staff assigned.");
       setSelectedStaff("");
       setSelectedDepartment("");
       fetchDepartments();
       fetchStaff();
+      fetchAuditLogs();
     } catch (err) {
-      setMessage(err.response?.data?.message || "Assignment failed");
+      toast.error(err.response?.data?.message || "Assignment failed");
     } finally {
       setLoading(false);
     }
   };
 
-  const handleUpdateDepartment = async () => {
-    if (!editName.trim()) return setMessage("Name required");
+  const handleUpdateDepartment = async (e) => {
+    e.preventDefault();
+    if (!editName.trim() || !editingDept) return;
     try {
       setLoading(true);
-      await updateDepartment(editingDept._id, { name: editName, description: editDesc });
-      setMessage("Department updated");
+      await updateDepartment(editingDept._id, {
+        name: editName,
+        description: editDesc,
+      });
+      toast.success("Department updated.");
       setEditingDept(null);
       fetchDepartments();
+      fetchAuditLogs();
     } catch {
-      setMessage("Update failed");
+      toast.error("Update failed");
     } finally {
       setLoading(false);
     }
   };
 
-  const handleDeleteDepartment = async (id) => {
-    if (!window.confirm("Are you sure? This will delete the queue and unassign staff.")) return;
+  const confirmDeleteDepartment = async () => {
+    if (!deletingDept) return;
     try {
-      await deleteDepartment(id);
-      setMessage("Department deleted");
+      setLoading(true);
+      await deleteDepartment(deletingDept._id);
+      toast.success("Department deleted.");
+      setDeletingDept(null);
       fetchDepartments();
+      fetchStaff();
+      fetchAuditLogs();
     } catch {
-      setMessage("Delete failed");
+      toast.error("Delete failed");
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -175,479 +221,649 @@ export default function AdminDashboard() {
   );
 
   const tabs = [
-    { id: "overview", label: "Overview", icon: LayoutDashboard },
+    { id: "overview", label: "Departments", icon: LayoutDashboard },
+    { id: "services", label: "Service Directory", icon: Compass },
+    { id: "intelligence", label: "Service Intelligence", icon: Sparkles },
     { id: "analytics", label: "Analytics", icon: BarChart3 },
-    { id: "staff", label: "Manage Staff", icon: Users },
+    { id: "staff", label: "Staff Roster", icon: Users },
     { id: "balancing", label: "Load Balancing", icon: Scale },
     { id: "feedback", label: "Feedback", icon: MessageSquare },
     { id: "audit", label: "Audit Logs", icon: ShieldCheck },
     { id: "profile", label: "My Profile", icon: User },
   ];
 
+  const assignedStaffCount = staff.filter((s) => Boolean(s.department)).length;
+
   return (
     <div className="flex min-h-screen bg-[var(--bg-primary)]">
-       <DashboardSidebar title="Admin Panel" tabs={tabs} activeTab={activeTab} setActiveTab={setActiveTab} />
-       
-       <main className="flex-1 md:ml-64 p-6 md:p-10 pt-20 md:pt-10 transition-all duration-300 relative">
-         
-         <AnimatePresence mode="wait">
-           <motion.div
-             key={activeTab}
-             initial={{ opacity: 0, scale: 0.98 }}
-             animate={{ opacity: 1, scale: 1 }}
-             exit={{ opacity: 0, scale: 0.98 }}
-             transition={{ duration: 0.2, ease: "easeOut" }}
-           >
-             {/* MESSAGE TOAST */}
-         {message && (
-            <div className="fixed bottom-6 right-6 z-50 animate-fade-in bg-slate-900 text-white px-6 py-3 rounded-lg shadow-xl flex items-center gap-3">
-               <span className="text-green-400">✓</span>
-               <p>{message}</p>
-               <button onClick={() => setMessage("")} className="ml-2 text-xs opacity-50 hover:opacity-100">✕</button>
-            </div>
-         )}
+      <DashboardSidebar
+        title="Admin Control Centre"
+        subtitle="KIET Deemed to be University"
+        tabs={tabs}
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+      />
 
+      <main className="flex-1 md:ml-64 p-5 sm:p-8 pt-22 md:pt-8">
+        <div className="max-w-6xl mx-auto">
+          <AnimatePresence mode="wait">
+            <Motion.div
+              key={activeTab}
+              variants={tabTransition}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+            >
+              {/* ==================== TAB: SERVICE DIRECTORY ==================== */}
+              {activeTab === "services" && (
+                <ServiceManager mode="admin" departments={departments} />
+              )}
 
-         {/* =======================
-             TAB: ANALYTICS
-         ======================== */}
-         {activeTab === "analytics" && <AdminAnalytics />}
+              {/* ==================== TAB: SERVICE INTELLIGENCE ==================== */}
+              {activeTab === "intelligence" && (
+                <ServiceIntelligenceDashboard
+                  mode="admin"
+                  departments={departments}
+                />
+              )}
 
-         {/* =======================
-             TAB: OVERVIEW (DEPARTMENTS)
-         ======================== */}
-         {activeTab === "overview" && (
-           <div className="animate-fade-in">
-              <header className="mb-10 flex flex-col md:flex-row md:items-end justify-between gap-4">
-                 <div>
-                    <h1 className="text-3xl font-bold text-[var(--text-primary)]">Departments</h1>
-                    <p className="text-[var(--text-secondary)] mt-1">Manage departmental queues and settings.</p>
-                 </div>
-                 <input
-                    type="text"
-                    placeholder="Search departments..."
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    className="input-field max-w-xs"
-                 />
-              </header>
+              {/* ==================== TAB: ANALYTICS ==================== */}
+              {activeTab === "analytics" && (
+                <div>
+                  <PageHeader
+                    eyebrow="KIET CampusFlow · Administration"
+                    title="Campus Service Analytics"
+                    description="Live operational counters, hourly demand curves, department share, and staff resolution metrics."
+                  />
+                  <AdminAnalytics />
+                </div>
+              )}
 
-              {/* Create Dept Section */}
-              <div className="mb-12 bg-[var(--bg-secondary)] border border-[var(--glass-border)] rounded-2xl p-6 md:p-8">
-                 <h3 className="text-xl font-bold text-[var(--text-primary)] mb-6 flex items-center gap-2">
-                   <Plus size={20} className="text-[var(--accent-primary)]"/> Create New Department
-                 </h3>
-                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <input
-                      placeholder="Department Name"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      className="input-field"
-                    />
-                    <input
-                      placeholder="Description (Optional)"
-                      value={description}
-                      onChange={(e) => setDescription(e.target.value)}
-                      className="input-field"
-                    />
-                    <button
-                      onClick={handleCreateDepartment}
-                      disabled={loading}
-                      className="btn-primary"
-                    >
-                      {loading ? "Creating..." : "Create"}
-                    </button>
-                 </div>
-              </div>
-
-              {/* List */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                 {filteredDepartments.map((dept) => (
-                    <div key={dept._id} className="card hover:border-[var(--accent-primary)] transition-colors group">
-                       <div className="flex justify-between items-start mb-4">
-                          <h3 className="font-bold text-lg text-[var(--text-primary)]">{dept.name}</h3>
-                          <div className="flex gap-2">
-                             <button onClick={() => startEditing(dept)} className="p-1.5 rounded-lg hover:bg-[var(--accent-primary)]/10 text-[var(--accent-primary)] opacity-0 group-hover:opacity-100 transition-opacity">
-                                <Edit2 size={14} />
-                             </button>
-                             <button onClick={() => handleDeleteDepartment(dept._id)} className="p-1.5 rounded-lg hover:bg-red-500/10 text-red-500 opacity-0 group-hover:opacity-100 transition-opacity">
-                                <Trash2 size={14} />
-                             </button>
-                          </div>
-                       </div>
-                       <p className="text-sm text-[var(--text-secondary)] mb-4 min-h-[40px]">
-                          {dept.description || "No description."}
-                       </p>
-                       <div className="flex justify-between items-center text-xs text-[var(--text-secondary)] border-t border-[var(--glass-border)] pt-3">
-                          <span>{dept.staff?.length || 0} Staff</span>
-                          <span className="font-mono opacity-50">{dept._id.slice(-6)}</span>
-                       </div>
+              {/* ==================== TAB: DEPARTMENTS ==================== */}
+              {activeTab === "overview" && (
+                <div className="space-y-6">
+                  {/* ENTERPRISE ADMIN CONTROL BANNER */}
+                  <section className="relative overflow-hidden rounded-3xl bg-[#01263A] text-white p-6 sm:p-7 shadow-[var(--shadow-lg)]">
+                    <div className="cf-ambient-mesh absolute inset-0 pointer-events-none" aria-hidden="true" />
+                    <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+                      <div className="space-y-1.5">
+                        <p className="text-[11px] font-bold uppercase tracking-widest text-[#FF8A4C]">
+                          KIET CampusFlow · Enterprise Control Centre
+                        </p>
+                        <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+                          Departments &amp; Campus Operations
+                        </h1>
+                        <p className="text-xs sm:text-sm text-white/75 max-w-2xl">
+                          Manage active university departments, automated service queues, staff rosters, and institutional service intelligence.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() => setActiveTab("intelligence")}
+                        >
+                          <Sparkles size={14} /> Service Intelligence
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setActiveTab("services")}
+                          className="!bg-white/10 !text-white !border-white/20 hover:!bg-white/16 backdrop-blur-sm"
+                        >
+                          <Compass size={14} /> Service Directory
+                        </Button>
+                        <div className="relative w-full sm:w-56">
+                          <Search
+                            size={14}
+                            className="absolute left-3 top-1/2 -translate-y-1/2 text-white/55 pointer-events-none"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Search departments…"
+                            value={search}
+                            onChange={(e) => setSearch(e.target.value)}
+                            className="w-full h-9 pl-8 pr-3 rounded-lg bg-white/10 border border-white/20 text-xs text-white placeholder:text-white/55 focus:outline-none focus:border-[#F36621]"
+                          />
+                        </div>
+                      </div>
                     </div>
-                 ))}
-              </div>
-           </div>
-         )}
+                  </section>
 
-         {/* EDIT MODAL */}
-         {editingDept && (
-            <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-               <div className="card w-full max-w-md p-8 shadow-2xl scale-in-center">
-                  <div className="flex justify-between items-center mb-6">
-                     <h3 className="text-xl font-bold text-[var(--text-primary)]">Edit Department</h3>
-                     <button onClick={() => setEditingDept(null)} className="p-2 hover:bg-white/5 rounded-full"><X size={20}/></button>
-                  </div>
-                  <div className="space-y-4">
-                     <div>
-                        <label className="text-xs font-bold text-[var(--text-secondary)] uppercase mb-1 block">Name</label>
-                        <input value={editName} onChange={e => setEditName(e.target.value)} className="input-field" />
-                     </div>
-                     <div>
-                        <label className="text-xs font-bold text-[var(--text-secondary)] uppercase mb-1 block">Description</label>
-                        <textarea value={editDesc} onChange={e => setEditDescription(e.target.value)} className="input-field min-h-[100px]" />
-                     </div>
-                     <div className="pt-4 flex gap-3">
-                        <button onClick={() => setEditingDept(null)} className="btn-secondary flex-1">Cancel</button>
-                        <button onClick={handleUpdateDepartment} disabled={loading} className="btn-primary flex-1">
-                           {loading ? "Updating..." : "Save Changes"}
-                        </button>
-                     </div>
-                  </div>
-               </div>
-            </div>
-         )}
-
-
-         {/* =======================
-             TAB: STAFF MANAGEMENT
-         ======================== */}
-         {activeTab === "staff" && (
-           <div className="animate-fade-in">
-              <header className="mb-10">
-                 <h1 className="text-3xl font-bold text-[var(--text-primary)]">Staff Assignment</h1>
-                 <p className="text-[var(--text-secondary)] mt-1">Assign staff members to departments.</p>
-              </header>
-
-              <div className="max-w-2xl mx-auto card p-8 mb-10">
-                 <h3 className="text-xl font-bold text-[var(--text-primary)] mb-6 flex items-center gap-2">
-                   <UserPlus size={20} className="text-[var(--accent-secondary)]"/> Assign Staff
-                 </h3>
-                 <div className="space-y-6">
-                    <div>
-                       <label className="block text-sm font-medium text-[var(--text-secondary)] mb-2">Select Staff</label>
-                       <select
-                          value={selectedStaff}
-                          onChange={(e) => setSelectedStaff(e.target.value)}
-                          className="input-field"
-                       >
-                          <option value="">Choose a user...</option>
-                          {staff.map((s) => (
-                             <option key={s._id} value={s._id}>{s.fullName} ({s.email})</option>
-                          ))}
-                       </select>
-                    </div>
-
-                    <div>
-                       <label className="block text-sm font-medium text-[var(--text-secondary)] mb-2">Select Department</label>
-                       <select
-                          value={selectedDepartment}
-                          onChange={(e) => setSelectedDepartment(e.target.value)}
-                          className="input-field"
-                       >
-                          <option value="">Choose a department...</option>
-                          {departments.map((d) => (
-                             <option key={d._id} value={d._id}>{d.name}</option>
-                          ))}
-                       </select>
-                    </div>
-
-                    <button disabled={loading} onClick={handleAssignStaff} className="btn-primary w-full">
-                       {loading ? "Assigning..." : "Assign to Department"}
-                    </button>
-                 </div>
-              </div>
-           </div>
-         )}
-
-
-         {/* =======================
-             TAB: FEEDBACK
-         ======================== */}
-         {activeTab === "feedback" && (
-            <div className="animate-fade-in">
-               <header className="mb-10">
-                  <h1 className="text-3xl font-bold text-[var(--text-primary)]">Student Feedback</h1>
-                  <p className="text-[var(--text-secondary)] mt-1">Review ratings and comments from students.</p>
-               </header>
-
-               <div className="card overflow-hidden p-0">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-sm">
-                      <thead className="bg-[var(--bg-secondary)] text-[var(--text-secondary)] font-medium border-b border-[var(--glass-border)]">
-                        <tr>
-                          <th className="px-6 py-4">Ticket</th>
-                          <th className="px-6 py-4">Department</th>
-                          <th className="px-6 py-4">Sentiment</th>
-                          <th className="px-6 py-4">Comment</th>
-                          <th className="px-6 py-4">Date</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[var(--glass-border)]">
-                        {feedback.length === 0 ? (
-                          <tr><td colSpan={5} className="px-6 py-8 text-center text-[var(--text-secondary)]">No feedback found.</td></tr>
-                        ) : feedback.map((f) => (
-                          <tr key={f._id} className="hover:bg-white/5 transition-colors">
-                            <td className="px-6 py-4 font-bold text-[var(--text-primary)]">{f.ticketNumber}</td>
-                            <td className="px-6 py-4">{f.department}</td>
-                            <td className="px-6 py-4">
-                               <span className={`px-2 py-1 rounded text-[10px] uppercase font-black ${
-                                  f.sentiment === 'positive' ? 'bg-green-500/10 text-green-500' :
-                                  f.sentiment === 'negative' ? 'bg-red-500/10 text-red-500' :
-                                  'bg-blue-500/10 text-blue-500'
-                               }`}>
-                                  {f.sentiment || "neutral"}
-                               </span>
-                            </td>
-                            <td className="px-6 py-4 max-w-xs truncate" title={f.comment}>{f.comment || "--"}</td>
-                            <td className="px-6 py-4 opacity-70">{new Date(f.submittedAt).toLocaleDateString()}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-               </div>
-            </div>
-         )}
-
-         {/* =======================
-             TAB: LOAD BALANCING
-         ======================== */}
-         {activeTab === "balancing" && (
-            <div className="animate-fade-in space-y-12">
-               <header className="mb-10 flex flex-col md:flex-row justify-between items-start md:items-end gap-6">
-                  <div>
-                     <h1 className="text-4xl font-black text-white tracking-tight">Resource Optimization</h1>
-                     <p className="text-slate-400 mt-2 font-medium flex items-center gap-2">
-                        <Scale size={16} className="text-blue-400" /> Real-time staff load balancing and re-allocation.
-                     </p>
-                  </div>
-                  <motion.button 
-                    whileHover={{ scale: 1.05 }}
-                    whileTap={{ scale: 0.95 }}
-                    onClick={fetchLoadBalancing} 
-                    className="btn-nebula px-8 py-3 flex items-center gap-3 border-blue-500/30 text-blue-400"
+                  {/* QUICK SUMMARY STATS */}
+                  <Motion.div
+                    variants={staggerContainer}
+                    initial="hidden"
+                    animate="visible"
+                    className="grid grid-cols-2 lg:grid-cols-4 gap-4"
                   >
-                     <RotateCcw size={18} className="animate-spin-slow" /> Refresh Analysis
-                  </motion.button>
-               </header>
+                    <StatCard
+                      label="Departments"
+                      value={departments.length}
+                      icon={Building2}
+                      tone="navy"
+                    />
+                    <StatCard
+                      label="Staff Accounts"
+                      value={staff.length}
+                      subtext={`${assignedStaffCount} assigned`}
+                      icon={Users}
+                      tone="orange"
+                    />
+                    <StatCard
+                      label="Feedback Entries"
+                      value={feedback.length}
+                      icon={MessageSquare}
+                      tone="info"
+                    />
+                    <StatCard
+                      label="Audit Events"
+                      value={auditLogs.length}
+                      icon={ShieldCheck}
+                      tone="success"
+                    />
+                  </Motion.div>
 
-               {/* SUGGESTIONS & OVERVIEW */}
-               <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                  <div className="nebula-card p-10 border-amber-500/20 bg-amber-500/5 relative overflow-hidden group">
-                     <div className="absolute -right-10 -top-10 w-40 h-40 bg-amber-500/10 blur-[80px] rounded-full" />
-                     <h3 className="text-xl font-black mb-8 flex items-center gap-3 text-amber-500">
-                        <AlertCircle size={24} /> AI Suggestions
-                     </h3>
-                     <div className="space-y-6 relative z-10">
-                        {loadBalancing.suggestions.length === 0 ? (
-                           <div className="p-16 text-center">
-                              <div className="bg-green-500/10 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 border border-green-500/20">
-                                 <CheckCircle size={32} className="text-green-500" />
-                              </div>
-                              <p className="text-slate-400 font-bold italic">Perfectly Balanced</p>
-                              <p className="text-[10px] text-slate-500 uppercase font-black tracking-widest mt-2">No re-allocation needed</p>
-                           </div>
-                        ) : (
-                           loadBalancing.suggestions.map((s, i) => (
-                              <motion.div 
-                                key={i} 
-                                initial={{ x: -20, opacity: 0 }}
-                                animate={{ x: 0, opacity: 1 }}
-                                transition={{ delay: i * 0.1 }}
-                                className="bg-slate-900/60 p-6 rounded-[2rem] border border-white/5 flex flex-col gap-4 shadow-2xl"
+                  {/* CREATE DEPARTMENT */}
+                  <Card className="p-6">
+                    <h3 className="font-display text-base font-bold text-[var(--text-primary)] mb-4 flex items-center gap-2">
+                      <Plus size={17} className="text-[#F36621]" /> Create New Department
+                    </h3>
+                    <form
+                      onSubmit={handleCreateDepartment}
+                      className="grid grid-cols-1 md:grid-cols-12 gap-3"
+                    >
+                      <input
+                        placeholder="Department name (e.g. Registrar Office)"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        className="cf-input md:col-span-4"
+                        required
+                      />
+                      <input
+                        placeholder="Short description (optional)"
+                        value={description}
+                        onChange={(e) => setDescription(e.target.value)}
+                        className="cf-input md:col-span-5"
+                      />
+                      <Button
+                        type="submit"
+                        variant="primary"
+                        loading={loading}
+                        className="md:col-span-3"
+                      >
+                        Create Department
+                      </Button>
+                    </form>
+                  </Card>
+
+                  {/* DEPARTMENTS GRID */}
+                  {filteredDepartments.length === 0 ? (
+                    <EmptyState
+                      icon={Building2}
+                      title="No departments found"
+                      description="Create a department above or adjust your search filter."
+                    />
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                      {filteredDepartments.map((dept) => (
+                        <Card key={dept._id} interactive className="p-5 flex flex-col">
+                          <div className="flex items-start justify-between gap-2">
+                            <h3 className="font-display text-base font-bold text-[var(--text-primary)]">
+                              {dept.name}
+                            </h3>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => startEditing(dept)}
+                                aria-label={`Edit ${dept.name}`}
+                                className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[#02324D] dark:hover:text-sky-300 hover:bg-[var(--surface-hover)] cursor-pointer"
                               >
-                                 <div className="flex items-center justify-between">
-                                    <span className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500">Recommendation #{i+1}</span>
-                                    <span className="bg-amber-500 text-white text-[9px] px-3 py-1 rounded-full font-black uppercase animate-pulse-soft shadow-[0_0_15px_rgba(245,158,11,0.3)]">Move Staff</span>
-                                 </div>
-                                 <div className="flex items-center gap-6">
-                                    <div className="flex-1">
-                                       <p className="text-[9px] text-slate-500 uppercase font-black mb-2 tracking-widest">Quiet Zone</p>
-                                       <p className="font-black text-white text-lg">{s.from}</p>
-                                    </div>
-                                    <div className="bg-amber-500/10 p-2 rounded-full border border-amber-500/20">
-                                       <ArrowRight className="text-amber-500" size={20} />
-                                    </div>
-                                    <div className="flex-1 text-right">
-                                       <p className="text-[9px] text-slate-500 uppercase font-black mb-2 tracking-widest">Congested Zone</p>
-                                       <p className="font-black text-white text-lg">{s.to}</p>
-                                    </div>
-                                 </div>
-                                 <div className="pt-4 border-t border-white/5 text-sm font-medium text-slate-400 italic leading-relaxed">
-                                    "{s.reason}"
-                                 </div>
-                              </motion.div>
-                           ))
-                        )}
-                     </div>
-                  </div>
+                                <Edit2 size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingDept(dept)}
+                                aria-label={`Delete ${dept.name}`}
+                                className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--status-danger)] hover:bg-[var(--status-danger-bg)] cursor-pointer"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </div>
+                          <p className="mt-2 text-xs text-[var(--text-secondary)] flex-1 min-h-[36px]">
+                            {dept.description || "No description provided."}
+                          </p>
+                          <div className="mt-4 pt-3 border-t border-[var(--border-color)] flex items-center justify-between text-xs">
+                            <Badge tone="navy">
+                              {dept.staff?.length || 0} Staff Assigned
+                            </Badge>
+                            <span className="font-mono text-[var(--text-tertiary)]">
+                              #{dept._id.slice(-6)}
+                            </span>
+                          </div>
+                        </Card>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
-                  <div className="nebula-card p-10">
-                     <h3 className="text-xl font-black mb-8 flex items-center gap-3 text-white">
-                        <Scale size={24} className="text-blue-400" /> System Load Heatmap
-                     </h3>
-                     <div className="space-y-8">
-                        {loadBalancing.departmentLoad.slice(0, 5).map((d, i) => (
-                           <div key={i} className="group">
-                              <div className="flex justify-between items-end mb-3">
-                                 <div>
-                                    <p className="font-black text-white group-hover:text-blue-400 transition-colors">{d.departmentName}</p>
-                                    <div className="flex items-center gap-3 mt-1">
-                                       <span className="text-[10px] text-slate-500 font-bold uppercase">{d.staffCount} Staff</span>
-                                       <div className="w-1 h-1 rounded-full bg-slate-700" />
-                                       <span className="text-[10px] text-slate-500 font-bold uppercase">{d.waitingCount} Waiting</span>
-                                    </div>
-                                 </div>
-                                 <div className="text-right">
-                                    <span className={`text-[10px] font-black uppercase px-3 py-1 rounded-lg tracking-widest ${
-                                       d.status === 'congested' ? 'bg-red-500/20 text-red-400 border border-red-500/20' :
-                                       d.status === 'quiet' ? 'bg-green-500/20 text-green-400 border border-green-500/20' :
-                                       'bg-blue-500/20 text-blue-400 border border-blue-500/20'
-                                    }`}>{d.status}</span>
-                                    <p className="text-[9px] font-black text-slate-600 mt-2 uppercase">Score: {d.loadScore}</p>
-                                 </div>
-                              </div>
-                              <div className="h-3 w-full bg-white/5 rounded-full overflow-hidden border border-white/5 p-0.5">
-                                 <motion.div 
-                                    initial={{ width: 0 }}
-                                    animate={{ width: `${Math.min(100, d.loadScore * 10)}%` }}
-                                    className={`h-full rounded-full shadow-lg ${
-                                       d.status === 'congested' ? 'bg-gradient-to-r from-red-600 to-red-400 shadow-red-500/20' :
-                                       d.status === 'quiet' ? 'bg-gradient-to-r from-green-600 to-green-400 shadow-green-500/20' : 
-                                       'bg-gradient-to-r from-blue-600 to-blue-400 shadow-blue-500/20'
-                                    }`}
-                                 />
-                              </div>
-                           </div>
-                        ))}
-                     </div>
-                  </div>
-               </div>
+              {/* ==================== TAB: STAFF ROSTER ==================== */}
+              {activeTab === "staff" && (
+                <div className="space-y-6">
+                  <PageHeader
+                    eyebrow="Workforce"
+                    title="Staff Assignment & Roster"
+                    description="Assign registered staff members to campus departments."
+                  />
 
-               {/* DETAILED ANALYSIS TABLE */}
-               <div className="nebula-card overflow-hidden border-white/5">
-                  <div className="p-8 border-b border-white/5 bg-white/5 flex justify-between items-center">
-                     <h3 className="font-black text-white uppercase tracking-widest text-xs">Granular Metrics Analysis</h3>
-                     <span className="text-[10px] text-slate-500 font-bold uppercase bg-slate-900 px-3 py-1 rounded-full border border-white/5">Real-time Feed</span>
-                  </div>
-                  <div className="overflow-x-auto">
-                     <table className="w-full text-left text-sm">
-                        <thead className="bg-slate-900/50 text-slate-400 font-black uppercase tracking-widest text-[10px] border-b border-white/5">
-                           <tr>
-                              <th className="px-8 py-5">Department Entity</th>
-                              <th className="px-8 py-5 text-center">Load Factor</th>
-                              <th className="px-8 py-5 text-center">Active Nodes</th>
-                              <th className="px-8 py-5 text-center">Queue Depth</th>
-                              <th className="px-8 py-5 text-right">Integrity</th>
-                           </tr>
-                        </thead>
-                        <tbody className="divide-y divide-white/5">
-                           {loadBalancing.departmentLoad.map((d) => (
-                              <tr key={d.departmentId} className="hover:bg-white/5 transition-all duration-300 group">
-                                 <td className="px-8 py-6">
-                                    <div className="flex items-center gap-3">
-                                       <div className={`w-2 h-2 rounded-full ${
-                                          d.status === 'congested' ? 'bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.5)]' :
-                                          d.status === 'quiet' ? 'bg-green-500 shadow-[0_0_10px_rgba(16,185,129,0.5)]' :
-                                          'bg-blue-500 shadow-[0_0_10px_rgba(59,130,246,0.5)]'
-                                       }`} />
-                                       <span className="font-black text-white text-base group-hover:text-blue-400 transition-colors">{d.departmentName}</span>
-                                    </div>
-                                 </td>
-                                 <td className="px-8 py-6 text-center font-mono text-slate-400">
-                                    <span className={`font-black ${d.loadScore > 5 ? 'text-red-400' : 'text-blue-400'}`}>{d.loadScore}</span>
-                                    <span className="text-[9px] ml-1 opacity-30">L/F</span>
-                                 </td>
-                                 <td className="px-8 py-6 text-center">
-                                    <div className="flex items-center justify-center gap-1.5">
-                                       <Users size={12} className="text-slate-500" />
-                                       <span className="font-bold text-white">{d.staffCount}</span>
-                                    </div>
-                                 </td>
-                                 <td className="px-8 py-6 text-center">
-                                    <span className="bg-white/5 px-3 py-1 rounded-full text-xs font-black text-slate-300 border border-white/5">
-                                       {d.waitingCount}
-                                    </span>
-                                 </td>
-                                 <td className="px-8 py-6 text-right">
-                                    <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-tighter border ${
-                                       d.status === 'congested' ? 'bg-red-500/10 text-red-500 border-red-500/20' :
-                                       d.status === 'quiet' ? 'bg-green-500/10 text-green-400 border-green-500/20' :
-                                       'bg-blue-500/10 text-blue-400 border-blue-500/20'
-                                    }`}>
-                                       {d.status === 'congested' ? 'Critical' : d.status === 'quiet' ? 'Stable' : 'Optimal'}
-                                    </span>
-                                 </td>
-                              </tr>
-                           ))}
-                        </tbody>
-                     </table>
-                  </div>
-               </div>
-            </div>
-         )}
+                  <Card className="p-6 max-w-2xl">
+                    <h3 className="font-display text-base font-bold text-[var(--text-primary)] mb-4 flex items-center gap-2">
+                      <UserPlus size={17} className="text-[#F36621]" /> Assign Staff to Department
+                    </h3>
+                    <form onSubmit={handleAssignStaff} className="space-y-4">
+                      <div className="grid sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
+                            Staff Member
+                          </label>
+                          <select
+                            value={selectedStaff}
+                            onChange={(e) => setSelectedStaff(e.target.value)}
+                            className="cf-input"
+                            required
+                          >
+                            <option value="">Choose a staff user…</option>
+                            {staff.map((s) => (
+                              <option key={s._id} value={s._id}>
+                                {s.fullName} ({s.email})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
 
-         {/* =======================
-             TAB: AUDIT LOGS
-         ======================== */}
-         {activeTab === "audit" && (
-            <div className="animate-fade-in">
-               <header className="mb-10">
-                  <h1 className="text-3xl font-bold text-[var(--text-primary)]">Audit Logs</h1>
-                  <p className="text-[var(--text-secondary)] mt-1">Track administrative actions and system changes.</p>
-               </header>
+                        <div>
+                          <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
+                            Department
+                          </label>
+                          <select
+                            value={selectedDepartment}
+                            onChange={(e) => setSelectedDepartment(e.target.value)}
+                            className="cf-input"
+                            required
+                          >
+                            <option value="">Choose a department…</option>
+                            {departments.map((d) => (
+                              <option key={d._id} value={d._id}>
+                                {d.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
 
-               <div className="card overflow-hidden p-0">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-sm">
-                      <thead className="bg-[var(--bg-secondary)] text-[var(--text-secondary)] font-medium border-b border-[var(--glass-border)]">
-                        <tr>
-                          <th className="px-6 py-4">Action</th>
-                          <th className="px-6 py-4">Admin</th>
-                          <th className="px-6 py-4">Details</th>
-                          <th className="px-6 py-4">Date</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[var(--glass-border)]">
-                        {auditLogs.length === 0 ? (
-                          <tr><td colSpan={4} className="px-6 py-8 text-center text-[var(--text-secondary)]">No logs found.</td></tr>
-                        ) : auditLogs.map((log) => (
-                          <tr key={log._id} className="hover:bg-white/5 transition-colors">
-                            <td className="px-6 py-4">
-                               <span className={`px-2 py-1 rounded text-[10px] font-black ${
-                                  log.action.includes('DELETE') ? 'bg-red-500/10 text-red-500' :
-                                  log.action.includes('CREATE') ? 'bg-green-500/10 text-green-500' :
-                                  'bg-blue-500/10 text-blue-500'
-                               }`}>
-                                  {log.action}
-                               </span>
-                            </td>
-                            <td className="px-6 py-4 font-medium">{log.performedBy?.fullName || "System"}</td>
-                            <td className="px-6 py-4 text-[var(--text-secondary)]">{log.details}</td>
-                            <td className="px-6 py-4 opacity-70 flex items-center gap-2">
-                               <Clock size={12}/> {new Date(log.createdAt).toLocaleString()}
-                            </td>
+                      <Button type="submit" variant="primary" loading={loading}>
+                        Assign Staff
+                      </Button>
+                    </form>
+                  </Card>
+
+                  <Card className="overflow-hidden">
+                    <CardHeader title="Current Staff Roster" />
+                    <div className="overflow-x-auto">
+                      <table className="cf-table">
+                        <thead>
+                          <tr>
+                            <th>Staff Member</th>
+                            <th>Email</th>
+                            <th>Assigned Department</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-               </div>
-            </div>
-         )}
-         </motion.div>
-         </AnimatePresence>
+                        </thead>
+                        <tbody>
+                          {staff.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={3}
+                                className="text-center py-8 text-[var(--text-secondary)]"
+                              >
+                                No staff users registered yet.
+                              </td>
+                            </tr>
+                          ) : (
+                            staff.map((s) => (
+                              <tr key={s._id}>
+                                <td className="font-semibold">{s.fullName}</td>
+                                <td className="text-[var(--text-secondary)]">{s.email}</td>
+                                <td>
+                                  {s.department?.name ? (
+                                    <Badge tone="navy">{s.department.name}</Badge>
+                                  ) : (
+                                    <Badge tone="neutral">Unassigned</Badge>
+                                  )}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </Card>
+                </div>
+              )}
 
-       </main>
+              {/* ==================== TAB: LOAD BALANCING ==================== */}
+              {activeTab === "balancing" && (
+                <div className="space-y-6">
+                  <PageHeader
+                    eyebrow="Resource Optimization"
+                    title="Staff Load Balancing"
+                    description="Real-time department congestion scores and re-allocation suggestions."
+                    actions={
+                      <Button variant="secondary" size="sm" onClick={fetchLoadBalancing}>
+                        <RotateCcw size={14} /> Refresh
+                      </Button>
+                    }
+                  />
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <Card className="overflow-hidden">
+                      <CardHeader
+                        title="Re-allocation Recommendations"
+                        action={<AlertCircle size={16} className="text-[#F36621]" />}
+                      />
+                      <div className="p-5 space-y-3">
+                        {loadBalancing.suggestions.length === 0 ? (
+                          <div className="py-10 text-center">
+                            <CheckCircle2
+                              size={28}
+                              className="text-[var(--status-success)] mx-auto mb-2"
+                            />
+                            <p className="font-semibold text-sm text-[var(--text-primary)]">
+                              Departments are balanced
+                            </p>
+                            <p className="text-xs text-[var(--text-secondary)] mt-1">
+                              No staff re-allocation is currently recommended.
+                            </p>
+                          </div>
+                        ) : (
+                          loadBalancing.suggestions.map((s, i) => (
+                            <div
+                              key={i}
+                              className="rounded-xl border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-4 space-y-2.5"
+                            >
+                              <div className="flex items-center justify-between text-xs font-semibold">
+                                <span className="text-[var(--text-primary)]">{s.from}</span>
+                                <ArrowRight size={14} className="text-[#F36621]" />
+                                <span className="text-[var(--text-primary)]">{s.to}</span>
+                              </div>
+                              <p className="text-xs text-[var(--text-secondary)]">
+                                {s.reason}
+                              </p>
+                              <Badge tone="orange">{s.action}</Badge>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </Card>
+
+                    <Card className="overflow-hidden">
+                      <CardHeader title="Department Load Metrics" />
+                      <div className="overflow-x-auto">
+                        <table className="cf-table">
+                          <thead>
+                            <tr>
+                              <th>Department</th>
+                              <th>Waiting</th>
+                              <th>Staff</th>
+                              <th>Score</th>
+                              <th>Status</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {loadBalancing.departmentLoad.length === 0 ? (
+                              <tr>
+                                <td
+                                  colSpan={5}
+                                  className="text-center py-8 text-[var(--text-secondary)]"
+                                >
+                                  No active department load data.
+                                </td>
+                              </tr>
+                            ) : (
+                              loadBalancing.departmentLoad.map((d) => (
+                                <tr key={d.departmentId}>
+                                  <td className="font-semibold">{d.departmentName}</td>
+                                  <td>{d.waitingCount}</td>
+                                  <td>{d.staffCount}</td>
+                                  <td className="font-mono">{d.loadScore}</td>
+                                  <td>
+                                    <Badge
+                                      tone={
+                                        d.status === "congested"
+                                          ? "danger"
+                                          : d.status === "quiet"
+                                          ? "success"
+                                          : "info"
+                                      }
+                                      className="capitalize"
+                                    >
+                                      {d.status}
+                                    </Badge>
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </Card>
+                  </div>
+                </div>
+              )}
+
+              {/* ==================== TAB: FEEDBACK ==================== */}
+              {activeTab === "feedback" && (
+                <div className="space-y-6">
+                  <PageHeader
+                    eyebrow="Service Quality"
+                    title="Student Feedback"
+                    description="Post-service ratings, comments, and sentiment classification."
+                  />
+
+                  <Card className="overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="cf-table">
+                        <thead>
+                          <tr>
+                            <th>Ticket</th>
+                            <th>Department</th>
+                            <th>Sentiment</th>
+                            <th>Comment</th>
+                            <th>Submitted</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {feedback.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={5}
+                                className="text-center py-10 text-[var(--text-secondary)]"
+                              >
+                                No student feedback submitted yet.
+                              </td>
+                            </tr>
+                          ) : (
+                            feedback.map((f) => (
+                              <tr key={f._id}>
+                                <td className="font-semibold">{f.ticketNumber}</td>
+                                <td>{f.department}</td>
+                                <td>
+                                  <Badge
+                                    tone={
+                                      f.sentiment === "positive"
+                                        ? "success"
+                                        : f.sentiment === "negative"
+                                        ? "danger"
+                                        : "info"
+                                    }
+                                    className="capitalize"
+                                  >
+                                    {f.sentiment || "neutral"}
+                                  </Badge>
+                                </td>
+                                <td
+                                  className="max-w-xs truncate text-[var(--text-secondary)]"
+                                  title={f.comment}
+                                >
+                                  {f.comment || "—"}
+                                </td>
+                                <td className="text-xs text-[var(--text-secondary)]">
+                                  {new Date(f.submittedAt).toLocaleDateString()}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </Card>
+                </div>
+              )}
+
+              {/* ==================== TAB: AUDIT LOGS ==================== */}
+              {activeTab === "audit" && (
+                <div className="space-y-6">
+                  <PageHeader
+                    eyebrow="Governance"
+                    title="Administrative Audit Logs"
+                    description="Chronological log of department creation, updates, deletions, and staff assignments."
+                  />
+
+                  <DemoControlsCard
+                    onChanged={() => {
+                      fetchDepartments();
+                      fetchStaff();
+                      fetchAuditLogs();
+                      fetchLoadBalancing();
+                    }}
+                  />
+
+                  <Card className="overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="cf-table">
+                        <thead>
+                          <tr>
+                            <th>Action</th>
+                            <th>Performed By</th>
+                            <th>Details</th>
+                            <th>Timestamp</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {auditLogs.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={4}
+                                className="text-center py-10 text-[var(--text-secondary)]"
+                              >
+                                No audit logs recorded yet.
+                              </td>
+                            </tr>
+                          ) : (
+                            auditLogs.map((log) => (
+                              <tr key={log._id}>
+                                <td>
+                                  <Badge
+                                    tone={
+                                      log.action.includes("DELETE")
+                                        ? "danger"
+                                        : log.action.includes("CREATE")
+                                        ? "success"
+                                        : "navy"
+                                    }
+                                  >
+                                    {log.action}
+                                  </Badge>
+                                </td>
+                                <td className="font-semibold">
+                                  {log.performedBy?.fullName || "System"}
+                                </td>
+                                <td className="text-[var(--text-secondary)]">
+                                  {log.details}
+                                </td>
+                                <td className="text-xs text-[var(--text-secondary)] whitespace-nowrap">
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <Clock size={12} />
+                                    {new Date(log.createdAt).toLocaleString()}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </Card>
+                </div>
+              )}
+            </Motion.div>
+          </AnimatePresence>
+        </div>
+      </main>
+
+      {/* EDIT DEPARTMENT MODAL */}
+      <Modal
+        open={Boolean(editingDept)}
+        onClose={() => setEditingDept(null)}
+        title="Edit Department"
+        description="Update the department display name or service description."
+        maxWidth="max-w-md"
+      >
+        <form onSubmit={handleUpdateDepartment} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
+              Department Name
+            </label>
+            <input
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              required
+              className="cf-input"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
+              Description
+            </label>
+            <textarea
+              value={editDesc}
+              onChange={(e) => setEditDescription(e.target.value)}
+              rows={3}
+              className="cf-input resize-none"
+            />
+          </div>
+          <div className="flex justify-end gap-2.5 pt-2">
+            <Button variant="secondary" onClick={() => setEditingDept(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={loading}>
+              Save Changes
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* DELETE CONFIRMATION DIALOG */}
+      <ConfirmDialog
+        open={Boolean(deletingDept)}
+        onClose={() => setDeletingDept(null)}
+        onConfirm={confirmDeleteDepartment}
+        title={`Delete "${deletingDept?.name}"?`}
+        description="This permanently removes the department and its active queue, and unassigns any staff currently linked to it."
+        confirmLabel="Delete Department"
+        loading={loading}
+      />
     </div>
   );
 }

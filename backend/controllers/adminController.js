@@ -5,6 +5,7 @@ import User from "../models/User.js";
 import Feedback from "../models/Feedback.js";
 import Ticket from "../models/Ticket.js";
 import AuditLog from "../models/AuditLog.js";
+import { getDemoScopeFilter, isDemoRequest } from "../utils/demoMode.js";
 
 
 /* ======================================================
@@ -133,7 +134,7 @@ export const getDepartments = async (req, res) => {
       return res.status(403).json({ message: "Admins only" });
     }
 
-    const departments = await Department.find()
+    const departments = await Department.find(getDemoScopeFilter(isDemoRequest(req)))
       .populate("staff", "fullName email")
       .sort({ createdAt: -1 });
 
@@ -153,7 +154,10 @@ export const getStaffUsers = async (req, res) => {
       return res.status(403).json({ message: "Admins only" });
     }
 
-    const staff = await User.find({ role: "staff" })
+    const staff = await User.find({
+      role: "staff",
+      ...getDemoScopeFilter(isDemoRequest(req)),
+    })
       .select("_id fullName email department")
       .populate("department", "name");
 
@@ -475,7 +479,7 @@ export const getAuditLogs = async (req, res) => {
       return res.status(403).json({ message: "Admins only" });
     }
 
-    const logs = await AuditLog.find()
+    const logs = await AuditLog.find(getDemoScopeFilter(isDemoRequest(req)))
       .populate("performedBy", "fullName email")
       .sort({ createdAt: -1 })
       .limit(100);
@@ -497,7 +501,9 @@ export const getStaffLoadBalancing = async (req, res) => {
       return res.status(403).json({ message: "Admins only" });
     }
 
-    const departments = await Department.find().select("name staff");
+    const departments = await Department.find(
+      getDemoScopeFilter(isDemoRequest(req))
+    ).select("name staff");
 
     const departmentLoad = await Promise.all(
       departments.map(async (dept) => {

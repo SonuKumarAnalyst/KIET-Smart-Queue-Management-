@@ -4,3 +4,10 @@ uploads/**
 .env
 .env.*
 *.pdf
+
+# Private uploaded student documents (never commit)
+backend/private_storage/
+
+# Python bytecode
+__pycache__/
+*.pyc

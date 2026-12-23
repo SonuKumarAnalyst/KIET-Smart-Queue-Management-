@@ -1,5 +1,6 @@
 import jwt from "jsonwebtoken";
 import TokenBlacklist from "../models/TokenBlacklist.js";
+import { isDemoModeEnabled } from "../utils/demoMode.js";
 
 export const protect = async (req, res, next) => {
   try {
@@ -19,7 +20,14 @@ export const protect = async (req, res, next) => {
 
     // ✅ Verify token
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = decoded;
+    if (decoded.isDemo && !isDemoModeEnabled()) {
+      return res.status(403).json({ message: "Demo mode is disabled in this environment." });
+    }
+
+    req.user = {
+      ...decoded,
+      isDemo: Boolean(decoded.isDemo),
+    };
 
     next();
   } catch (error) {

@@ -1,7 +1,9 @@
 import { useEffect, useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
+import { Bell, CheckCircle2, Clock, Ticket as TicketIcon } from "lucide-react";
 import api from "../../services/api";
 import { socket } from "../../services/socket";
+import { Button, Badge, Modal, PageLoader } from "../../components/ui";
 
 export default function GuestTicket() {
   const navigate = useNavigate();
@@ -14,26 +16,10 @@ export default function GuestTicket() {
 
   const [ticketCompleted, setTicketCompleted] = useState(false);
   const [showCompletedPopup, setShowCompletedPopup] = useState(false);
-
-  // 🔔 NEW: ALERT PERMISSION STATE
   const [alertsEnabled, setAlertsEnabled] = useState(false);
 
   const joinedRef = useRef(false);
 
-  /* ==========================
-     SOCKET CONNECT LOG
-  ========================== */
-  useEffect(() => {
-    socket.on("connect", () => {
-      console.log("🟢 Guest socket connected:", socket.id);
-    });
-
-    return () => socket.off("connect");
-  }, []);
-
-  /* ==========================
-     RESTORE TICKET
-  ========================== */
   useEffect(() => {
     const restoreTicket = async () => {
       const guestToken = localStorage.getItem("guestToken");
@@ -50,10 +36,11 @@ export default function GuestTicket() {
         });
 
         setTicket(res.data);
-        
-        // Initial fetch of serving tickets
+
         if (res.data.departmentId) {
-          const servingRes = await api.get(`/queue/current-serving/${res.data.departmentId}`);
+          const servingRes = await api.get(
+            `/queue/current-serving/${res.data.departmentId}`
+          );
           setServingTickets(servingRes.data.servingTickets || []);
         }
       } catch {
@@ -67,9 +54,6 @@ export default function GuestTicket() {
     restoreTicket();
   }, [navigate]);
 
-  /* ==========================
-     LIVE SOCKET UPDATES
-  ========================== */
   useEffect(() => {
     if (!ticket?.departmentId) return;
 
@@ -78,14 +62,6 @@ export default function GuestTicket() {
       socket.emit("join_ticket", ticket.ticketId || ticket._id);
       joinedRef.current = true;
     }
-
-    const onTicketTransferred = (data) => {
-      setTicket(prev => ({ ...prev, departmentId: data.departmentId, department: data.toDepartmentName }));
-      joinedRef.current = false;
-      socket.emit("join_department", data.departmentId);
-      refreshTicket();
-      setMessage(`Ticket transferred to ${data.toDepartmentName}`);
-    };
 
     const refreshTicket = async () => {
       const guestToken = localStorage.getItem("guestToken");
@@ -101,85 +77,101 @@ export default function GuestTicket() {
       }
     };
 
-    socket.on("ticket_called", (data) => {
-      setServingTickets(prev => {
-        const otherTickets = prev.filter(t => t.servedBy !== data.servedBy && t !== "EMERGENCY");
-        return [...otherTickets, { ticketNumber: data.ticketNumber, servedBy: data.servedBy }];
-      });
+    const onTicketTransferred = (data) => {
+      setTicket((prev) => ({
+        ...prev,
+        departmentId: data.departmentId,
+        department: data.toDepartmentName,
+      }));
+      joinedRef.current = false;
+      socket.emit("join_department", data.departmentId);
+      refreshTicket();
+      setMessage(`Ticket transferred to ${data.toDepartmentName}`);
+    };
 
+    const onTicketCalled = (data) => {
+      setServingTickets((prev) => {
+        const other = prev.filter(
+          (t) => t.servedBy !== data.servedBy && t.ticketNumber !== "EMERGENCY"
+        );
+        return [...other, { ticketNumber: data.ticketNumber, servedBy: data.servedBy }];
+      });
       if (data.ticketNumber === ticket.ticketNumber) {
         setIsMyTurn(true);
       }
       refreshTicket();
-    });
+    };
 
-    socket.on("ticket_completed", (data) => {
-      setServingTickets(prev => prev.filter(t => t.ticketNumber !== data.ticketNumber));
+    const onTicketCompleted = (data) => {
+      setServingTickets((prev) =>
+        prev.filter((t) => t.ticketNumber !== data.ticketNumber)
+      );
       if (data.ticketNumber === ticket.ticketNumber) {
         setIsMyTurn(false);
         setTicketCompleted(true);
         setShowCompletedPopup(true);
       }
       refreshTicket();
-    });
+    };
 
-    socket.on("emergency_started", (data) => {
+    const onEmergencyStarted = (data) => {
       setServingTickets([{ ticketNumber: "EMERGENCY", note: data.note }]);
-      setMessage(data.note || "🚨 Emergency in progress. Please wait.");
-    });
+      setMessage(data.note || "Emergency priority service in progress. Please wait.");
+    };
 
-    socket.on("emergency_ended", () => {
+    const onEmergencyEnded = () => {
       setServingTickets([]);
       setMessage("Emergency resolved. Queue resumed.");
       refreshTicket();
-    });
+    };
 
-    socket.on("emergency_your_turn", () => {
+    const onEmergencyYourTurn = () => {
       setIsMyTurn(true);
       setServingTickets([{ ticketNumber: "EMERGENCY" }]);
-    });
+    };
 
-    socket.on("emergency_served", () => {
+    const onEmergencyServed = () => {
       setIsMyTurn(false);
       setTicketCompleted(true);
       setShowCompletedPopup(true);
-    });
+    };
 
+    socket.on("ticket_called", onTicketCalled);
+    socket.on("ticket_completed", onTicketCompleted);
+    socket.on("emergency_started", onEmergencyStarted);
+    socket.on("emergency_ended", onEmergencyEnded);
+    socket.on("emergency_your_turn", onEmergencyYourTurn);
+    socket.on("emergency_served", onEmergencyServed);
     socket.on("ticket_transferred", onTicketTransferred);
 
     return () => {
-      socket.off("ticket_called");
-      socket.off("ticket_completed");
-      socket.off("emergency_started");
-      socket.off("emergency_ended");
-      socket.off("emergency_your_turn");
-      socket.off("emergency_served");
+      socket.off("ticket_called", onTicketCalled);
+      socket.off("ticket_completed", onTicketCompleted);
+      socket.off("emergency_started", onEmergencyStarted);
+      socket.off("emergency_ended", onEmergencyEnded);
+      socket.off("emergency_your_turn", onEmergencyYourTurn);
+      socket.off("emergency_served", onEmergencyServed);
       socket.off("ticket_transferred", onTicketTransferred);
     };
   }, [ticket]);
 
-  /* ==========================
-     🔔 VIBRATION ON MY TURN
-  ========================== */
   useEffect(() => {
     if (isMyTurn && alertsEnabled && navigator.vibrate) {
       navigator.vibrate([400, 200, 400, 200, 400]);
     }
   }, [isMyTurn, alertsEnabled]);
 
-  /* ==========================
-     ENABLE ALERTS (USER ACTION)
-  ========================== */
+  useEffect(() => {
+    if (!message) return;
+    const timer = setTimeout(() => setMessage(""), 5000);
+    return () => clearTimeout(timer);
+  }, [message]);
+
   const enableAlerts = () => {
-    if (navigator.vibrate) {
-      navigator.vibrate(50); // test vibration
-    }
+    if (navigator.vibrate) navigator.vibrate(50);
     setAlertsEnabled(true);
   };
 
-  /* ==========================
-     CANCEL TICKET
-  ========================== */
   const handleCancel = async () => {
     const guestToken = localStorage.getItem("guestToken");
     if (!guestToken) return;
@@ -198,137 +190,153 @@ export default function GuestTicket() {
       socket.disconnect();
       navigate("/guest/join");
     } catch {
-      setMessage("Failed to cancel ticket");
+      setMessage("Failed to cancel ticket. Please try again.");
     }
   };
 
-  /* ==========================
-     AUTO DISMISS MESSAGE
-  ========================== */
-  useEffect(() => {
-    if (!message) return;
-    const timer = setTimeout(() => setMessage(""), 5000);
-    return () => clearTimeout(timer);
-  }, [message]);
-
   const estimatedTime =
-    ticket?.position && ticket.position > 0
-      ? ticket.position * 5
-      : null;
+    ticket?.position && ticket.position > 0 ? ticket.position * 5 : null;
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-primary)] text-[var(--text-secondary)]" role="status">
-        Loading your ticket…
-      </div>
-    );
-  }
+  if (loading) return <PageLoader label="Loading your guest ticket…" />;
 
   if (!ticket) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-primary)] text-[var(--text-secondary)]" role="status">
-        No active ticket found.
-      </div>
+      <main className="min-h-screen flex items-center justify-center bg-[var(--bg-primary)] px-4">
+        <div className="cf-card p-8 text-center max-w-sm w-full">
+          <p className="text-sm text-[var(--text-secondary)]">No active ticket found.</p>
+        </div>
+      </main>
     );
   }
 
   return (
-    <main className="relative min-h-screen flex justify-center px-4 py-8 overflow-hidden bg-[var(--bg-primary)] text-[var(--text-primary)]">
-      <div className="absolute inset-0 opacity-40 pointer-events-none" aria-hidden="true">
-        <img src="/assets/kiet-campus.png" alt="" className="h-full w-full object-cover" />
-      </div>
-      <div className="absolute inset-0 bg-[var(--bg-primary)]/80 backdrop-blur-sm" aria-hidden="true" />
-
-      <div className="relative z-10 w-full max-w-md">
-
-        {/* HEADER */}
-        <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold text-blue-100">
-            Your Queue Ticket
-          </h1>
-          <p className="text-slate-400 mt-2">
-            Please wait until your number is called
-          </p>
+    <main className="min-h-screen bg-[var(--bg-primary)] px-4 py-10 flex items-center justify-center">
+      <div className="w-full max-w-md space-y-5">
+        {/* BRAND BAR */}
+        <div className="flex items-center justify-between">
+          <div className="bg-white rounded-xl px-2.5 py-1.5 border border-[var(--border-color)]">
+            <img
+              src="/assets/kiet-university-logo.jpg"
+              alt="KIET University"
+              className="h-7 w-auto object-contain"
+            />
+          </div>
+          <Badge tone="navy" dot pulse>
+            Live Guest Ticket
+          </Badge>
         </div>
 
-        {/* 🔔 ENABLE ALERTS BUTTON */}
+        {/* ALERTS BUTTON */}
         {!alertsEnabled && (
-          <button
-            onClick={enableAlerts}
-            className="mb-8 w-full py-3 rounded-xl bg-indigo-600 text-white font-semibold shadow-lg hover:bg-indigo-700 transition"
-          >
-            🔔 Enable Turn Alerts
-          </button>
+          <Button variant="navy" onClick={enableAlerts} className="w-full">
+            <Bell size={16} /> Enable Vibration Turn Alerts
+          </Button>
         )}
 
-        {/* NOW SERVING */}
-        <div className="text-center mb-12">
-          <p className="uppercase tracking-widest text-sm text-slate-400 mb-6">
-            Now Serving
-          </p>
-          <div className="flex flex-wrap justify-center gap-4">
-            {servingTickets.length > 0 ? servingTickets.map((t, idx) => (
-              <div key={idx} className="bg-white/5 px-6 py-4 rounded-3xl border border-white/10 min-w-[120px] backdrop-blur-md">
-                <div className="text-4xl font-extrabold text-blue-500">
-                  {t.ticketNumber}
-                </div>
-                {t.servedBy && <p className="text-[10px] text-slate-400 mt-2">Counter: {t.servedBy.fullName || "Staff"}</p>}
-              </div>
-            )) : (
-              <div className="text-7xl font-extrabold text-blue-500 opacity-20">
-                --
+        {message && (
+          <div className="rounded-xl border border-[var(--status-info-border)] bg-[var(--status-info-bg)] px-4 py-3 text-sm font-medium text-[var(--status-info)] text-center">
+            {message}
+          </div>
+        )}
+
+        {/* TICKET HERO */}
+        <div className="cf-card overflow-hidden">
+          <div className="bg-[#02324D] text-white p-6 text-center">
+            <p className="text-xs font-bold uppercase tracking-widest text-white/70">
+              {ticket.department || "Campus Department"}
+            </p>
+            <p className="mt-3 font-display text-6xl font-extrabold tracking-tight tabular-nums">
+              {ticket.ticketNumber}
+            </p>
+            <div className="mt-4 flex items-center justify-center gap-3 text-xs text-white/80">
+              <span className="inline-flex items-center gap-1.5 bg-white/10 px-3 py-1 rounded-full">
+                <TicketIcon size={13} /> Position #{ticket.position ?? "--"}
+              </span>
+              <span className="inline-flex items-center gap-1.5 bg-white/10 px-3 py-1 rounded-full">
+                <Clock size={13} /> ~{estimatedTime ?? "--"} min
+              </span>
+            </div>
+
+            {isMyTurn && (
+              <div className="mt-5 rounded-xl bg-[#F36621] px-4 py-2.5 text-sm font-bold text-white animate-pulse">
+                It&apos;s your turn! Please proceed to the counter.
               </div>
             )}
           </div>
 
-          {isMyTurn && (
-            <div className="mt-8 px-6 py-3 rounded-full bg-emerald-600 text-white font-semibold text-lg animate-pulse">
-              🔔 It’s your turn! Please proceed
+          {/* NOW SERVING */}
+          <div className="p-6">
+            <p className="text-xs font-bold uppercase tracking-widest text-[var(--text-secondary)] text-center mb-4">
+              Currently Serving
+            </p>
+            <div className="flex flex-wrap justify-center gap-3">
+              {servingTickets.length > 0 ? (
+                servingTickets.map((t, idx) => (
+                  <div
+                    key={idx}
+                    className="px-5 py-3 rounded-xl border border-[var(--border-color)] bg-[var(--surface-subtle)] text-center min-w-[110px]"
+                  >
+                    <p className="font-display text-2xl font-bold text-[#02324D] dark:text-sky-300 tabular-nums">
+                      {t.ticketNumber}
+                    </p>
+                    {t.servedBy && (
+                      <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                        {t.servedBy.fullName || "Counter"}
+                      </p>
+                    )}
+                  </div>
+                ))
+              ) : (
+                <p className="text-sm text-[var(--text-tertiary)]">
+                  Waiting for next counter call
+                </p>
+              )}
             </div>
-          )}
-        </div>
 
-        {/* TICKET CARD */}
-        <div className="rounded-3xl bg-white/5 backdrop-blur-xl border border-white/10 p-8">
-          <p className="text-center mb-4">
-            Ticket Number: <b>{ticket.ticketNumber}</b>
-          </p>
-          <p className="text-center">
-            Estimated wait: <b>{estimatedTime || "--"} mins</b>
-          </p>
-
-          {!ticketCompleted && (
-            <button
-              onClick={handleCancel}
-              disabled={isMyTurn}
-              className="mt-8 w-full py-3 rounded-xl bg-red-500 text-white font-semibold disabled:opacity-50"
-            >
-              Cancel Ticket
-            </button>
-          )}
+            {!ticketCompleted && (
+              <div className="mt-6 pt-5 border-t border-[var(--border-color)]">
+                <Button
+                  variant="dangerOutline"
+                  onClick={handleCancel}
+                  disabled={isMyTurn}
+                  className="w-full"
+                >
+                  Cancel Ticket
+                </Button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* COMPLETED POPUP */}
-      {showCompletedPopup && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
-          <div className="bg-[#0b1220] rounded-2xl p-8 text-center">
-            <h2 className="text-2xl font-bold text-emerald-400 mb-4">
-              ✅ Ticket Completed
-            </h2>
-            <button
-              onClick={() => {
-                localStorage.removeItem("guestToken");
-                socket.disconnect();
-                navigate("/guest/join");
-              }}
-              className="w-full py-3 rounded-xl bg-emerald-600 text-white font-semibold"
-            >
-              Join Another Queue
-            </button>
+      <Modal
+        open={showCompletedPopup}
+        onClose={() => setShowCompletedPopup(false)}
+        maxWidth="max-w-sm"
+      >
+        <div className="text-center py-2">
+          <div className="w-12 h-12 rounded-2xl bg-[var(--status-success-bg)] text-[var(--status-success)] flex items-center justify-center mx-auto mb-4">
+            <CheckCircle2 size={24} />
           </div>
+          <h3 className="font-display text-xl font-bold text-[var(--text-primary)]">
+            Service Completed
+          </h3>
+          <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
+            Thank you for visiting KIET Deemed to be University.
+          </p>
+          <Button
+            variant="primary"
+            className="w-full mt-6"
+            onClick={() => {
+              localStorage.removeItem("guestToken");
+              socket.disconnect();
+              navigate("/guest/join");
+            }}
+          >
+            Done
+          </Button>
         </div>
-      )}
+      </Modal>
     </main>
   );
 }
