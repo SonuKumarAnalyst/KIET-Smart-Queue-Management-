@@ -1,4 +1,6 @@
+import crypto from "crypto";
 import mongoose from "mongoose";
+import QRCode from "qrcode";
 import Department from "../models/Department.js";
 import SupportRequest from "../models/SupportRequest.js";
 import User from "../models/User.js";
@@ -726,5 +728,93 @@ export const aiAssistSupportRequest = async (req, res) => {
   } catch (error) {
     console.error("Staff AI assist error:", error);
     res.status(500).json({ message: "Unable to run AI Assist right now" });
+  }
+};
+
+/* ======================================================
+   PUBLIC QR VERIFICATION PORTAL (PRIVACY-SAFE PROOF)
+====================================================== */
+export const verifySupportSlipByReferenceId = async (req, res) => {
+  try {
+    const rawRef = sanitizeText(req.params?.referenceId || "", 40).toUpperCase();
+    if (!rawRef || !/^CF-[A-Z0-9-]+$/.test(rawRef)) {
+      return res.status(400).json({ verified: false, message: "Invalid CampusFlow reference ID format." });
+    }
+
+    const request = await SupportRequest.findOne({ referenceId: rawRef })
+      .populate("department", "name")
+      .populate("student", "fullName")
+      .populate("resolvedBy", "fullName");
+
+    if (!request) {
+      return res.status(404).json({
+        verified: false,
+        referenceId: rawRef,
+        message: "No official KIET CampusFlow record found for this reference ID.",
+      });
+    }
+
+    const frontendBase = (
+      process.env.FRONTEND_BASE_URL || "https://kietsmartqueue.netlify.app"
+    ).replace(/\/+$/, "");
+    const verifyUrl = `${frontendBase}/#/verify/${encodeURIComponent(request.referenceId)}`;
+
+    let qrDataUrl = "";
+    try {
+      qrDataUrl = await QRCode.toDataURL(verifyUrl, {
+        width: 220,
+        margin: 1,
+        color: { dark: "#02324D", light: "#FFFFFF" },
+      });
+    } catch {
+      qrDataUrl = "";
+    }
+
+    const verificationHash = crypto
+      .createHash("sha256")
+      .update(
+        `${request.referenceId}|${request._id}|${request.createdAt?.toISOString() || ""}|${request.department?._id || ""}`
+      )
+      .digest("hex")
+      .slice(0, 16)
+      .toUpperCase();
+
+    const verifiedDocs = (request.submittedDocuments || [])
+      .filter((d) => d.status === "verified")
+      .map((d) => d.documentName);
+
+    const latestResp =
+      Array.isArray(request.responses) && request.responses.length > 0
+        ? request.responses[request.responses.length - 1]
+        : null;
+
+    res.json({
+      verified: true,
+      institution: "KIET Deemed to be University, Ghaziabad",
+      platform: "KIET CampusFlow",
+      referenceId: request.referenceId,
+      status: request.status,
+      departmentName: request.department?.name || "KIET Department",
+      serviceName: request.serviceName || "Campus Service Request",
+      category: request.category,
+      subject: request.subject,
+      studentInitials: request.student?.fullName
+        ? request.student.fullName
+            .split(/\s+/)
+            .map((part, idx) => (idx === 0 ? part : `${part[0]}.`))
+            .join(" ")
+        : "KIET Student",
+      submittedAt: request.createdAt,
+      lastUpdatedAt: request.lastActivityAt || request.respondedAt || request.updatedAt,
+      approvedBy:
+        request.resolvedBy?.fullName || latestResp?.staffName || "Authorized Department Office",
+      verifiedDocuments: verifiedDocs,
+      verificationHash,
+      verifyUrl,
+      qrDataUrl,
+    });
+  } catch (error) {
+    console.error("Verify slip error:", error.message);
+    res.status(500).json({ verified: false, message: "Unable to verify record right now." });
   }
 };

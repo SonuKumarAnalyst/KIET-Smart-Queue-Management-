@@ -1351,7 +1351,22 @@ export default function StaffDashboard({ initialTab = "overview" }) {
                                     {CATEGORY_LABELS[request.category] || request.category}
                                   </td>
                                   <td>
-                                    <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
+                                    <div className="flex flex-col items-start gap-1">
+                                      <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
+                                      {request.sla?.label && (
+                                        <span
+                                          className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${
+                                            request.sla.state === "breached"
+                                              ? "bg-red-500/12 text-red-600 dark:text-red-400"
+                                              : request.sla.state === "at-risk"
+                                                ? "bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                                                : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                                          }`}
+                                        >
+                                          SLA: {request.sla.label}
+                                        </span>
+                                      )}
+                                    </div>
                                   </td>
                                   <td className="text-xs text-[var(--text-secondary)] whitespace-nowrap">
                                     {new Date(

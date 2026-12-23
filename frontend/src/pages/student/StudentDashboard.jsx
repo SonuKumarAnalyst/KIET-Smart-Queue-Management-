@@ -35,7 +35,9 @@ import {
   FileText,
   Sparkles,
   Radio,
+  MapPin,
 } from "lucide-react";
+import CampusLiveMap from "../../components/CampusLiveMap";
 import {
   getDepartments,
   joinQueue,
@@ -92,6 +94,7 @@ export default function StudentDashboard({ initialTab = "dashboard" }) {
     const validTabs = new Set([
       "dashboard",
       "services",
+      "map",
       "join",
       "helpdesk",
       "appointments",
@@ -753,6 +756,7 @@ export default function StudentDashboard({ initialTab = "dashboard" }) {
   const tabs = [
     { id: "dashboard", label: "Overview", icon: LayoutDashboard },
     { id: "services", label: "Campus Services", icon: Compass },
+    { id: "map", label: "Campus Map", icon: MapPin },
     { id: "join", label: "Join Queue", icon: PlusCircle },
     { id: "helpdesk", label: "Requests & Help", icon: HelpCircle },
     { id: "appointments", label: "Appointments", icon: Calendar },
@@ -1550,6 +1554,17 @@ export default function StudentDashboard({ initialTab = "dashboard" }) {
                     </div>
                   </Card>
                 </div>
+              )}
+
+              {/* ==================== TAB: CAMPUS MAP ==================== */}
+              {activeTab === "map" && (
+                <CampusLiveMap
+                  onJoinDepartment={(deptId) => {
+                    if (deptId) setJoinDept(deptId);
+                    setActiveTab("join");
+                  }}
+                  onOpenServices={() => setActiveTab("services")}
+                />
               )}
 
               {/* ==================== TAB: CAMPUS SERVICES ==================== */}

@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### CampusFlow Standout Infrastructure — Live Campus Map, QR Verification Portal & SLA Engine (2026-12-24)
+
+#### Added
+- **Interactive KIET Live Campus Map (`frontend/src/components/CampusLiveMap.jsx`, `frontend/src/pages/CampusMapPage.jsx`, `/campus-map`, Student Dashboard `Campus Map` tab)**: Architectural SVG map of KIET blocks with real-time Socket.IO crowd heatmap glows (Quiet/Moderate/Busy), live Now Serving tokens, wait estimates, and one-click Join Queue / Service Directory navigation.
+- **QR-Verifiable Digital Service Completion Slip & Verification Portal (`GET /api/support/verify/:referenceId`, `frontend/src/pages/VerifySlip.jsx`, `/verify/:referenceId`)**: Generates official printable KIET CampusFlow verification slips with scannable QR codes, SHA-256 authenticity fingerprints, verified documents list, and privacy-safe public lookup.
+- **Enterprise SLA Countdown & Escalation Engine (`backend/utils/supportUtils.js`, `StaffDashboard.jsx`, `RequestDetailDrawer.jsx`)**: Computes deterministic SLA deadlines (`24h`–`48h` by category) and surfaces live `On Track`, `At Risk`, `Overdue`, and `SLA Met` badges across staff tables and request detail drawers.
+
 ### KIET FlowBot — Interactive AI Robot Companion & Co-Pilot Suite (2026-12-23)
 
 #### Added

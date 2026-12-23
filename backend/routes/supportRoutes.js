@@ -10,9 +10,13 @@ import {
   recommendSupportRouting,
   getRoutingDestinations,
   transferSupportRequest,
+  verifySupportSlipByReferenceId,
 } from "../controllers/supportController.js";
 
 const router = express.Router();
+
+// Public QR Authenticity Verification (privacy-safe)
+router.get("/verify/:referenceId", verifySupportSlipByReferenceId);
 
 router.post("/routing/recommend", protect, recommendSupportRouting);
 router.get("/routing/destinations", protect, getRoutingDestinations);

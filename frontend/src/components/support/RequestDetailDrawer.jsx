@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { AnimatePresence, motion as Motion } from "framer-motion";
 import {
   X,
@@ -14,6 +15,7 @@ import {
   ArrowRightLeft,
   Sparkles,
   ListChecks,
+  ShieldCheck,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import api from "../../services/api";
@@ -234,6 +236,28 @@ export default function RequestDetailDrawer({
                   <Badge tone="orange" className="!bg-[#F36621]/20 !text-orange-200 !border-[#F36621]/40">
                     {CATEGORY_LABELS[request.category] || request.category}
                   </Badge>
+                  {request.sla?.label && (
+                    <Badge
+                      tone={
+                        request.sla.state === "breached"
+                          ? "danger"
+                          : request.sla.state === "at-risk"
+                            ? "warning"
+                            : "success"
+                      }
+                    >
+                      SLA · {request.sla.label}
+                    </Badge>
+                  )}
+                  <Link
+                    to={`/verify/${encodeURIComponent(request.referenceId)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-200 transition-colors"
+                    title="Open verifiable QR completion slip"
+                  >
+                    <ShieldCheck size={12} /> Official QR Slip
+                  </Link>
                 </div>
                 <h2 className="mt-2 font-display text-lg font-bold text-white leading-snug">
                   {request.subject}

@@ -90,6 +90,57 @@ export const generateRequestReferenceId = async (year = new Date().getFullYear()
   return `CF-${year}-${String(counter.seq).padStart(6, "0")}`;
 };
 
+const SLA_TARGET_HOURS = {
+  erp: 24,
+  "college-email": 24,
+  "term-registration": 36,
+  documents: 48,
+  other: 48,
+};
+
+export const computeRequestSla = (obj) => {
+  const targetHours = SLA_TARGET_HOURS[obj.category] || 48;
+  const createdMs = obj.createdAt ? new Date(obj.createdAt).getTime() : Date.now();
+  const dueMs = createdMs + targetHours * 60 * 60 * 1000;
+  const isFinal = obj.status === "resolved" || obj.status === "closed";
+
+  if (isFinal) {
+    const resolvedMs = new Date(
+      obj.respondedAt || obj.lastActivityAt || obj.updatedAt || Date.now()
+    ).getTime();
+    const met = resolvedMs <= dueMs;
+    return {
+      targetHours,
+      dueAt: new Date(dueMs).toISOString(),
+      remainingMinutes: 0,
+      state: met ? "met" : "breached",
+      label: met ? "SLA Met" : "Resolved Late",
+    };
+  }
+
+  const remainingMinutes = Math.round((dueMs - Date.now()) / 60000);
+  if (remainingMinutes <= 0) {
+    const overdueHrs = Math.max(1, Math.round(Math.abs(remainingMinutes) / 60));
+    return {
+      targetHours,
+      dueAt: new Date(dueMs).toISOString(),
+      remainingMinutes,
+      state: "breached",
+      label: `Overdue ${overdueHrs}h`,
+    };
+  }
+
+  const remainingHours = Math.ceil(remainingMinutes / 60);
+  const atRisk = remainingMinutes <= Math.round(targetHours * 60 * 0.25);
+  return {
+    targetHours,
+    dueAt: new Date(dueMs).toISOString(),
+    remainingMinutes,
+    state: atRisk ? "at-risk" : "on-track",
+    label: atRisk ? `At Risk · ${remainingHours}h left` : `${remainingHours}h left`,
+  };
+};
+
 /**
  * Normalizes a SupportRequest document (including legacy records created before Phase 2)
  * so the frontend always receives referenceId, responses[], activityHistory[], and lastActivityAt.
@@ -175,5 +226,6 @@ export const serializeSupportRequest = (doc) => {
     submittedDocuments,
     transferHistory: Array.isArray(obj.transferHistory) ? obj.transferHistory : [],
     lastActivityAt: obj.lastActivityAt || obj.respondedAt || obj.updatedAt || obj.createdAt,
+    sla: computeRequestSla(obj),
   };
 };

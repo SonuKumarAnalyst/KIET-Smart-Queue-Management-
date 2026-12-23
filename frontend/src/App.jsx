@@ -9,6 +9,8 @@ const Login = lazy(() => import("./pages/Login"));
 const Signup = lazy(() => import("./pages/Signup"));
 const About = lazy(() => import("./pages/About"));
 const DisplayBoard = lazy(() => import("./pages/DisplayBoard"));
+const CampusMapPage = lazy(() => import("./pages/CampusMapPage"));
+const VerifySlip = lazy(() => import("./pages/VerifySlip"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
 const StudentDashboard = lazy(() => import("./pages/student/StudentDashboard"));
@@ -107,6 +109,9 @@ export default function App() {
             <Route path="/" element={<Home />} />
             <Route path="/about" element={<About />} />
             <Route path="/display" element={<DisplayBoard />} />
+            <Route path="/campus-map" element={<CampusMapPage />} />
+            <Route path="/verify" element={<VerifySlip />} />
+            <Route path="/verify/:referenceId" element={<VerifySlip />} />
             <Route path="/login" element={<Login />} />
             <Route path="/signup" element={<Signup />} />
 
