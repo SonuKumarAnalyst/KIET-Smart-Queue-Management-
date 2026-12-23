@@ -448,7 +448,7 @@ const ChatbotInner = () => {
         const res = await api.post(
           "/chatbot/flowbot-draft",
           { text: rawText, language },
-          { timeout: 15000 }
+          { timeout: 25000 }
         );
         const draft = res?.data;
         if (draft && typeof draft === "object") {
@@ -713,7 +713,7 @@ const ChatbotInner = () => {
           "/chatbot/query",
           { message: trimmed, language },
           {
-            timeout: 15000,
+            timeout: 25000,
             ...(guestToken ? { headers: { "x-guest-token": guestToken } } : {}),
           }
         );
@@ -858,7 +858,7 @@ const ChatbotInner = () => {
         "/chatbot/query",
         { message: phrase, language },
         {
-          timeout: 15000,
+          timeout: 25000,
           ...(guestToken ? { headers: { "x-guest-token": guestToken } } : {}),
         }
       );

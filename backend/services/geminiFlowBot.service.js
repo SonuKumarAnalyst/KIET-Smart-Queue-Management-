@@ -1,9 +1,23 @@
 import { GoogleGenAI } from "@google/genai";
 import { sanitizeText } from "../utils/supportUtils.js";
 
-const DEFAULT_MODEL = process.env.GEMINI_MODEL || "gemini-helium";
+const DEFAULT_MODEL =
+  process.env.GEMINI_MODEL && process.env.GEMINI_MODEL !== "gemini-helium"
+    ? process.env.GEMINI_MODEL
+    : "gemini-3.1-flash-lite";
+const GEMINI_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS || 9000);
+const FAST_GEN_CONFIG = { thinking_level: "minimal" };
 const MAX_HISTORY_TURNS = 6;
 const sessionHistory = new Map();
+
+function withTimeout(promise, ms = GEMINI_TIMEOUT_MS) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error(`Gemini timed out after ${ms}ms`)), ms)
+    ),
+  ]);
+}
 
 let cachedClient = null;
 let cachedKey = null;
@@ -160,30 +174,33 @@ export async function draftServiceRequestWithGemini({
   ].join("\n");
 
   try {
-    const interaction = await client.interactions.create({
-      model: DEFAULT_MODEL,
-      input: prompt,
-      store: false,
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: {
-          type: "object",
-          properties: {
-            departmentId: { type: "string" },
-            serviceId: { type: "string" },
-            category: {
-              type: "string",
-              enum: ["term-registration", "college-email", "erp", "documents", "other"],
+    const interaction = await withTimeout(
+      client.interactions.create({
+        model: DEFAULT_MODEL,
+        input: prompt,
+        store: false,
+        generation_config: FAST_GEN_CONFIG,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              departmentId: { type: "string" },
+              serviceId: { type: "string" },
+              category: {
+                type: "string",
+                enum: ["term-registration", "college-email", "erp", "documents", "other"],
+              },
+              subject: { type: "string" },
+              description: { type: "string" },
+              spokenReply: { type: "string" },
             },
-            subject: { type: "string" },
-            description: { type: "string" },
-            spokenReply: { type: "string" },
+            required: ["subject", "description", "spokenReply", "category"],
           },
-          required: ["subject", "description", "spokenReply", "category"],
         },
-      },
-    });
+      })
+    );
 
     const parsed = safeParseJson(interaction?.output_text);
     if (!parsed || !parsed.subject || !parsed.description) {
@@ -291,57 +308,60 @@ export async function answerCampusQueryWithGemini({
     .join("\n");
 
   try {
-    const interaction = await client.interactions.create({
-      model: DEFAULT_MODEL,
-      input: systemPrompt,
-      store: false,
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: {
-          type: "object",
-          properties: {
-            response: { type: "string" },
-            sources: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  type: { type: "string" },
-                  label: { type: "string" },
+    const interaction = await withTimeout(
+      client.interactions.create({
+        model: DEFAULT_MODEL,
+        input: systemPrompt,
+        store: false,
+        generation_config: FAST_GEN_CONFIG,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              response: { type: "string" },
+              sources: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    type: { type: "string" },
+                    label: { type: "string" },
+                  },
+                  required: ["label"],
                 },
-                required: ["label"],
               },
-            },
-            actions: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  label: { type: "string" },
-                  route: { type: "string" },
-                  tab: { type: "string" },
+              actions: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    label: { type: "string" },
+                    route: { type: "string" },
+                    tab: { type: "string" },
+                  },
+                  required: ["label", "route"],
                 },
-                required: ["label", "route"],
               },
-            },
-            options: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  label: { type: "string" },
-                  value: { type: "string" },
+              options: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    label: { type: "string" },
+                    value: { type: "string" },
+                  },
+                  required: ["label", "value"],
                 },
-                required: ["label", "value"],
               },
+              escalated: { type: "boolean" },
             },
-            escalated: { type: "boolean" },
+            required: ["response"],
           },
-          required: ["response"],
         },
-      },
-    });
+      })
+    );
 
     const parsed = safeParseJson(interaction?.output_text);
     if (!parsed || typeof parsed.response !== "string" || !parsed.response.trim()) {
@@ -413,28 +433,32 @@ export async function precheckDocumentWithGemini({
   ].join("\n");
 
   try {
-    const interaction = await client.interactions.create({
-      model: DEFAULT_MODEL,
-      input: [
-        { type: "text", text: prompt },
-        { type: partType, data: base64Data, mime_type: mimeType },
-      ],
-      store: false,
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: {
-          type: "object",
-          properties: {
-            status: { type: "string", enum: ["ready", "warning", "mismatch"] },
-            confidence: { type: "string", enum: ["high", "medium", "low"] },
-            summary: { type: "string" },
-            tips: { type: "array", items: { type: "string" } },
+    const interaction = await withTimeout(
+      client.interactions.create({
+        model: DEFAULT_MODEL,
+        input: [
+          { type: "text", text: prompt },
+          { type: partType, data: base64Data, mime_type: mimeType },
+        ],
+        store: false,
+        generation_config: FAST_GEN_CONFIG,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              status: { type: "string", enum: ["ready", "warning", "mismatch"] },
+              confidence: { type: "string", enum: ["high", "medium", "low"] },
+              summary: { type: "string" },
+              tips: { type: "array", items: { type: "string" } },
+            },
+            required: ["status", "summary", "tips"],
           },
-          required: ["status", "summary", "tips"],
         },
-      },
-    });
+      }),
+      12000
+    );
 
     const parsed = safeParseJson(interaction?.output_text);
     if (!parsed || !parsed.summary) return fallback;
@@ -543,16 +567,19 @@ export async function assistStaffWithRequest({ request, mode = "reply" }) {
           required: ["draftReply", "suggestedStatus"],
         };
 
-    const interaction = await client.interactions.create({
-      model: DEFAULT_MODEL,
-      input: prompt,
-      store: false,
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema,
-      },
-    });
+    const interaction = await withTimeout(
+      client.interactions.create({
+        model: DEFAULT_MODEL,
+        input: prompt,
+        store: false,
+        generation_config: FAST_GEN_CONFIG,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema,
+        },
+      })
+    );
 
     const parsed = safeParseJson(interaction?.output_text);
     if (!parsed) return fallback;
@@ -636,24 +663,27 @@ export async function generateExecutiveBriefing({ summaryData, scope = "admin" }
   ].join("\n");
 
   try {
-    const interaction = await client.interactions.create({
-      model: DEFAULT_MODEL,
-      input: prompt,
-      store: false,
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: {
-          type: "object",
-          properties: {
-            headline: { type: "string" },
-            bullets: { type: "array", items: { type: "string" } },
-            topPriority: { type: "string" },
+    const interaction = await withTimeout(
+      client.interactions.create({
+        model: DEFAULT_MODEL,
+        input: prompt,
+        store: false,
+        generation_config: FAST_GEN_CONFIG,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              headline: { type: "string" },
+              bullets: { type: "array", items: { type: "string" } },
+              topPriority: { type: "string" },
+            },
+            required: ["headline", "bullets", "topPriority"],
           },
-          required: ["headline", "bullets", "topPriority"],
         },
-      },
-    });
+      })
+    );
 
     const parsed = safeParseJson(interaction?.output_text);
     if (!parsed || !parsed.headline) return fallback;

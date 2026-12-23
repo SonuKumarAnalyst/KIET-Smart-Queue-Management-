@@ -432,6 +432,8 @@ export const queryChatbot = async (req, res) => {
       if (geminiResult) {
         return res.json(geminiResult);
       }
+      // If Gemini timed out or failed, return instant grounded fallback instead of waiting 12s on sleeping Python service
+      return res.json({ ...buildOfflineFallback(cleanMessage, context), escalated: false });
     }
 
     try {
