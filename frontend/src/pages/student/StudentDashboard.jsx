@@ -154,6 +154,33 @@ export default function StudentDashboard({ initialTab = "dashboard" }) {
   const [myRequests, setMyRequests] = useState([]);
   const [featuredServices, setFeaturedServices] = useState([]);
 
+  useEffect(() => {
+    const handleAgentSync = async (event) => {
+      const syncList = event?.detail?.sync || [];
+      if (syncList.includes("requests")) {
+        getMySupportRequests()
+          .then((reqs) => setMyRequests(Array.isArray(reqs) ? reqs : []))
+          .catch(() => {});
+      }
+      if (syncList.includes("queue")) {
+        try {
+          const active = await getMyActiveTicket();
+          if (active) {
+            setTicketInfo(active);
+            setMyDepartmentId(active.departmentId);
+            setJoinDept(active.departmentId);
+          } else {
+            setTicketInfo(null);
+          }
+        } catch {
+          setTicketInfo(null);
+        }
+      }
+    };
+    window.addEventListener("campusflow-agent-sync", handleAgentSync);
+    return () => window.removeEventListener("campusflow-agent-sync", handleAgentSync);
+  }, []);
+
   const [feedbackTicketId, setFeedbackTicketId] = useState(null);
   const [emergencyRequested, setEmergencyRequested] = useState(false);
 

@@ -181,6 +181,20 @@ export default function StudentHelpdesk({
   }, [loadRequests]);
 
   useEffect(() => {
+    const handleAgentSync = (e) => {
+      const syncList = e?.detail?.sync || [];
+      if (syncList.includes("requests")) {
+        loadRequests();
+        if (e?.detail?.createdRequest) {
+          setSelectedRequest(e.detail.createdRequest);
+        }
+      }
+    };
+    window.addEventListener("campusflow-agent-sync", handleAgentSync);
+    return () => window.removeEventListener("campusflow-agent-sync", handleAgentSync);
+  }, [loadRequests]);
+
+  useEffect(() => {
     const handleSupportUpdate = async (payload) => {
       await loadRequests();
       if (selectedRequest && payload?.requestId === selectedRequest._id) {

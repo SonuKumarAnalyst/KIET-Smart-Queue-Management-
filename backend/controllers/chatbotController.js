@@ -16,6 +16,10 @@ import {
   isGeminiConfigured,
   synthesizeFlowBotSpeech,
 } from "../services/geminiFlowBot.service.js";
+import {
+  executePlannedAgentAction,
+  planAgentAction,
+} from "../services/flowbotAgent.service.js";
 
 const CHATBOT_BASE_URL = process.env.CHATBOT_URL || "http://localhost:8005";
 const PYTHON_AI_SERVICE_URL = `${CHATBOT_BASE_URL}/chat`;
@@ -562,5 +566,94 @@ export const speakFlowBotText = async (req, res) => {
   } catch (error) {
     console.error("FlowBot Speak Error:", error.message);
     return res.json({ usedGemini: false });
+  }
+};
+
+/**
+ * POST /api/chatbot/agent-execute
+ * KIET FlowBot 4.0 Autonomous Campus Agent:
+ * Plans & executes verified end-to-end campus actions (submit request, join queue,
+ * hold/cancel ticket, call next, update availability, navigate, toggle theme).
+ * Falls back cleanly to grounded Gemini Q&A when the user is just asking a question.
+ */
+export const agentExecuteFlowBot = async (req, res) => {
+  try {
+    const cleanMessage = sanitizeText(req.body?.message || "", 600);
+    const language = req.body?.language === "hi" ? "hi" : "en";
+    const confirmed = Boolean(req.body?.confirmed);
+    const pendingPlan =
+      req.body?.pendingPlan && typeof req.body.pendingPlan === "object"
+        ? req.body.pendingPlan
+        : null;
+
+    if (!cleanMessage && !pendingPlan) {
+      return res.status(400).json({ message: "Message is required" });
+    }
+
+    const identity = await resolveVerifiedIdentity(req);
+    if (!checkRateLimit(identity.sessionKey)) {
+      return res.status(429).json({
+        response: "You're sending commands too quickly. Please wait a moment.",
+        steps: [],
+      });
+    }
+
+    // If user confirmed a pending destructive action (e.g. cancel_queue), execute directly
+    if (confirmed && pendingPlan) {
+      const confirmedResult = await executePlannedAgentAction({
+        plan: pendingPlan,
+        identity,
+        confirmed: true,
+        language,
+      });
+      if (confirmedResult?.handled) {
+        return res.json(confirmedResult);
+      }
+    }
+
+    const context = await buildSafeAssistantContext(identity, cleanMessage);
+
+    // 1. Plan autonomous tool action with Gemini
+    const plan = await planAgentAction({
+      message: cleanMessage,
+      identity,
+      context,
+      language,
+    });
+
+    if (plan && plan.action && plan.action !== "none") {
+      const execResult = await executePlannedAgentAction({
+        plan,
+        identity,
+        confirmed: false,
+        language,
+      });
+      if (execResult?.handled) {
+        return res.json(execResult);
+      }
+    }
+
+    // 2. Otherwise answer as a grounded CampusFlow Q&A query
+    if (isGeminiConfigured()) {
+      const geminiResult = await answerCampusQueryWithGemini({
+        message: cleanMessage,
+        sessionKey: identity.sessionKey,
+        context,
+        language,
+      });
+      if (geminiResult) {
+        return res.json({ ...geminiResult, handled: false, executed: false });
+      }
+    }
+
+    return res.json({
+      ...buildOfflineFallback(cleanMessage, context),
+      escalated: false,
+      handled: false,
+      executed: false,
+    });
+  } catch (error) {
+    console.error("FlowBot Agent Execute Error:", error.message);
+    return res.status(500).json({ message: "Unable to execute FlowBot command right now" });
   }
 };

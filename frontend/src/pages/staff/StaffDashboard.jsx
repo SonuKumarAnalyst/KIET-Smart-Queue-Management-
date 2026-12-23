@@ -250,6 +250,21 @@ export default function StaffDashboard({ initialTab = "overview" }) {
   }, [selectedDate]);
 
   useEffect(() => {
+    const handleAgentSync = (e) => {
+      const syncList = e?.detail?.sync || [];
+      if (syncList.includes("staff_queue")) {
+        fetchStaff();
+        fetchStats();
+      }
+      if (syncList.includes("staff_requests")) {
+        fetchSupportRequests();
+      }
+    };
+    window.addEventListener("campusflow-agent-sync", handleAgentSync);
+    return () => window.removeEventListener("campusflow-agent-sync", handleAgentSync);
+  }, [fetchStaff, fetchStats, fetchSupportRequests]);
+
+  useEffect(() => {
     fetchStaff();
     fetchStats();
     fetchEmergencyCount();

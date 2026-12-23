@@ -10,6 +10,8 @@ import {
   VolumeX,
   Radio,
   Square,
+  CheckCircle2,
+  Zap,
 } from "lucide-react";
 import FlowBotAvatar from "./FlowBotAvatar";
 import { EASE_STANDARD } from "../../lib/motion";
@@ -70,6 +72,7 @@ export default function FlowBotVoiceOverlay({
   const [selectedVoice, setSelectedVoice] = useState("Kore");
   const [usedGeminiVoice, setUsedGeminiVoice] = useState(false);
   const [transcript, setTranscript] = useState("");
+  const [actionSteps, setActionSteps] = useState([]);
   const [reply, setReply] = useState(
     firstName
       ? `Hey ${firstName}! I'm KIET FlowBot, your live campus companion. Talk to me naturally—I can check queues, open the Campus Map, verify QR slips, or draft requests for you.`
@@ -161,9 +164,13 @@ export default function FlowBotVoiceOverlay({
 
       stopAll();
       setTranscript(cleaned);
+      setActionSteps([]);
       setProcessing(true);
       try {
         const result = await onCommand?.(cleaned);
+        if (Array.isArray(result?.steps) && result.steps.length > 0) {
+          setActionSteps(result.steps);
+        }
         if (result?.closeOverlay) {
           onClose?.();
           if (result.reply) {
@@ -426,6 +433,23 @@ export default function FlowBotVoiceOverlay({
               <div className="mt-2.5 w-full rounded-2xl bg-[var(--surface-card)] border border-[var(--border-color)] px-4 py-3 text-sm text-[var(--text-primary)] leading-relaxed">
                 {reply}
               </div>
+
+              {actionSteps.length > 0 && (
+                <div className="mt-2.5 w-full rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-left space-y-1">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-300 flex items-center gap-1">
+                    <Zap size={11} /> Executed Hands-Free
+                  </p>
+                  {actionSteps.map((step, i) => (
+                    <p
+                      key={i}
+                      className="text-[11px] text-[var(--text-secondary)] flex items-start gap-1.5"
+                    >
+                      <CheckCircle2 size={12} className="text-emerald-500 shrink-0 mt-0.5" />
+                      <span>{step}</span>
+                    </p>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* PRIMARY CONTROLS: MIC + BARGE-IN + HANDS-FREE TOGGLE */}

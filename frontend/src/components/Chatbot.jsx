@@ -19,9 +19,12 @@ import {
   ScanSearch,
   PlayCircle,
   AudioLines,
+  CheckCircle2,
+  Zap,
 } from "lucide-react";
 import { AnimatePresence, motion as Motion } from "framer-motion";
 import api from "../services/api";
+import { setTheme } from "../lib/theme";
 import { getRoutingRecommendation } from "../services/support";
 import { EASE_STANDARD, messageEntrance } from "../lib/motion";
 import FlowBotAvatar from "./robot/FlowBotAvatar";
@@ -242,12 +245,14 @@ const ChatbotInner = () => {
   const [voiceOverlayActive, setVoiceOverlayActive] = useState(false);
   const [xrayActive, setXrayActive] = useState(false);
 
-  // Audio, Language & Bubble Preferences
+  // Audio, Language & Agent Preferences
   const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [autoExecute, setAutoExecute] = useState(true);
   const [language, setLanguage] = useState("en");
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0);
+  const [pendingConfirmation, setPendingConfirmation] = useState(null);
   const [tipsMuted, setTipsMuted] = useState(getInitialTipsMuted);
   const [bubbleVisible, setBubbleVisible] = useState(false);
   const [dismissedPath, setDismissedPath] = useState("");
@@ -628,6 +633,92 @@ const ChatbotInner = () => {
     }
   };
 
+  // Applies autonomous UI effects & triggers live dashboard data refresh
+  const applyAgentEffects = useCallback(
+    (data) => {
+      if (!data || typeof data !== "object") return;
+      const fx = data.uiEffect || {};
+      if (fx.theme === "dark" || fx.theme === "light") {
+        setTheme(fx.theme);
+      }
+      if (fx.uiMode === "tour") {
+        window.setTimeout(() => launchTour(false), 320);
+      } else if (fx.uiMode === "autopilot") {
+        window.setTimeout(() => launchTour(true), 320);
+      } else if (fx.uiMode === "xray") {
+        window.setTimeout(() => launchXRay(), 320);
+      }
+      if (fx.route || fx.tab) {
+        const targetRoute = fx.route || location.pathname;
+        const eventName = targetRoute.startsWith("/staff")
+          ? "campusflow-staff-navigate"
+          : targetRoute.startsWith("/admin")
+            ? "campusflow-admin-navigate"
+            : "campusflow-navigate";
+        navigateToTab(targetRoute, fx.tab || null, eventName);
+      }
+      if (Array.isArray(data.sync) && data.sync.length > 0) {
+        window.dispatchEvent(
+          new CustomEvent("campusflow-agent-sync", {
+            detail: {
+              sync: data.sync,
+              createdRequest: data.createdRequest || null,
+            },
+          })
+        );
+      }
+    },
+    [launchTour, launchXRay, location.pathname, navigateToTab]
+  );
+
+  const handleConfirmPendingAction = useCallback(
+    async (planToConfirm) => {
+      const plan = planToConfirm || pendingConfirmation;
+      if (!plan || loading) return;
+      setPendingConfirmation(null);
+      setLoading(true);
+      try {
+        const res = await api.post(
+          "/chatbot/agent-execute",
+          { confirmed: true, pendingPlan: plan, language },
+          { timeout: 25000 }
+        );
+        const data = res?.data || {};
+        applyAgentEffects(data);
+        const replyText = data.response || "Action confirmed and completed.";
+        setMessages((prev) => [
+          ...prev,
+          {
+            text: replyText,
+            sender: "bot",
+            steps: Array.isArray(data.steps) ? data.steps : [],
+            executed: Boolean(data.executed),
+            sources: normalizeSources(data.sources),
+            actions: normalizeActions(data.actions),
+            options: normalizeOptions(data.options),
+            escalated: false,
+          },
+        ]);
+        speakInChat(replyText);
+      } catch {
+        setMessages((prev) => [
+          ...prev,
+          {
+            text: "I couldn't complete that confirmed action right now. Please try again.",
+            sender: "bot",
+            sources: [],
+            actions: [],
+            options: [],
+            escalated: false,
+          },
+        ]);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [applyAgentEffects, language, loading, pendingConfirmation, speakInChat]
+  );
+
   const handleSend = useCallback(
     async (textArg) => {
       const raw = typeof textArg === "string" ? textArg : input;
@@ -638,9 +729,32 @@ const ChatbotInner = () => {
       setMessages((prev) => [...prev, { text: trimmed, sender: "user" }]);
       setInput("");
 
-      // Check local FlowBot Co-Pilot intents first
+      // Handle voice/text confirmation of a pending destructive action
+      if (pendingConfirmation) {
+        if (/^(yes|confirm|proceed|do it|ok|haan|ha)$/i.test(trimmed)) {
+          await handleConfirmPendingAction(pendingConfirmation);
+          return;
+        }
+        if (/^(no|cancel|stop|nahi)$/i.test(trimmed)) {
+          setPendingConfirmation(null);
+          setMessages((prev) => [
+            ...prev,
+            {
+              text: "Cancelled — I didn't make any changes.",
+              sender: "bot",
+              sources: [],
+              actions: [],
+              options: [],
+              escalated: false,
+            },
+          ]);
+          return;
+        }
+      }
+
+      // Check instant local UI intents (tour / autopilot / xray)
       const intent = detectFlowBotIntent(trimmed, location.pathname);
-      if (intent) {
+      if (intent && (intent.type === "tour" || intent.type === "autopilot" || intent.type === "xray")) {
         if (intent.type === "tour") {
           setMessages((prev) => [
             ...prev,
@@ -686,71 +800,38 @@ const ChatbotInner = () => {
           window.setTimeout(() => launchXRay(), 350);
           return;
         }
-        if (intent.type === "route") {
-          navigate(intent.route);
-          const reply = `Opening **${intent.label}** for you!`;
+      }
+
+      // When Auto-Execute is OFF, fall back to draft-only prefill for request triggers
+      if (!autoExecute && intent?.type === "prefill_request") {
+        setLoading(true);
+        try {
+          const result = await runAgenticPrefill(intent.rawText);
           setMessages((prev) => [
             ...prev,
             {
-              text: reply,
+              text: result.reply,
               sender: "bot",
-              sources: [],
-              options: [],
+              sources: result.sources,
+              options: [{ label: "Check required documents", value: "list services" }],
               actions: [],
               escalated: false,
             },
           ]);
-          speakInChat(reply);
-          return;
+          speakInChat(result.reply);
+        } finally {
+          setLoading(false);
         }
-        if (intent.type === "navigate") {
-          navigateToTab(location.pathname, intent.tab, intent.event);
-          const reply = `Switched you to **${intent.label}**!`;
-          setMessages((prev) => [
-            ...prev,
-            {
-              text: reply,
-              sender: "bot",
-              sources: [],
-              options: [],
-              actions: [],
-              escalated: false,
-            },
-          ]);
-          speakInChat(reply);
-          return;
-        }
-        if (intent.type === "prefill_request") {
-          setLoading(true);
-          try {
-            const result = await runAgenticPrefill(intent.rawText);
-            setMessages((prev) => [
-              ...prev,
-              {
-                text: result.reply,
-                sender: "bot",
-                sources: result.sources,
-                options: [
-                  { label: "Check required documents", value: "list services" },
-                ],
-                actions: [],
-                escalated: false,
-              },
-            ]);
-            speakInChat(result.reply);
-          } finally {
-            setLoading(false);
-          }
-          return;
-        }
+        return;
       }
 
       setLoading(true);
 
       try {
         const guestToken = localStorage.getItem("guestToken");
+        const endpoint = autoExecute ? "/chatbot/agent-execute" : "/chatbot/query";
         const response = await api.post(
-          "/chatbot/query",
+          endpoint,
           { message: trimmed, language },
           {
             timeout: 25000,
@@ -762,6 +843,15 @@ const ChatbotInner = () => {
           response && response.data && typeof response.data === "object"
             ? response.data
             : {};
+
+        if (data.requiresConfirmation && data.pendingPlan) {
+          setPendingConfirmation(data.pendingPlan);
+        }
+
+        if (data.executed || data.uiEffect || data.sync) {
+          applyAgentEffects(data);
+        }
+
         const replyText =
           typeof data.response === "string" && data.response.trim()
             ? data.response.trim()
@@ -774,6 +864,10 @@ const ChatbotInner = () => {
           {
             text: replyText,
             sender: "bot",
+            steps: Array.isArray(data.steps) ? data.steps : [],
+            executed: Boolean(data.executed),
+            requiresConfirmation: Boolean(data.requiresConfirmation),
+            pendingPlan: data.pendingPlan || null,
             options: normalizeOptions(data.options),
             sources: normalizeSources(data.sources),
             actions: normalizeActions(data.actions),
@@ -835,73 +929,64 @@ const ChatbotInner = () => {
       }
     },
     [
+      applyAgentEffects,
+      autoExecute,
+      handleConfirmPendingAction,
       input,
       language,
       loading,
       location.pathname,
       launchTour,
       launchXRay,
-      navigate,
-      navigateToTab,
+      pendingConfirmation,
       runAgenticPrefill,
       speakInChat,
       syncSessionIsolation,
     ]
   );
 
-  // Voice Co-Pilot command executor (Feature 3)
+  // Voice Companion autonomous command executor
   const handleVoiceCommand = useCallback(
     async (phrase) => {
+      // Voice confirmation of a pending destructive action
+      if (pendingConfirmation && /^(yes|confirm|proceed|do it|ok|haan|ha)/i.test(phrase)) {
+        const plan = pendingConfirmation;
+        setPendingConfirmation(null);
+        const res = await api.post(
+          "/chatbot/agent-execute",
+          { confirmed: true, pendingPlan: plan, language },
+          { timeout: 25000 }
+        );
+        const data = res?.data || {};
+        applyAgentEffects(data);
+        return {
+          closeOverlay: false,
+          steps: data.steps || [],
+          reply: (data.response || "Done!").replace(/\*\*/g, ""),
+        };
+      }
+
       const intent = detectFlowBotIntent(phrase, location.pathname);
-      if (intent) {
+      if (intent && (intent.type === "tour" || intent.type === "autopilot" || intent.type === "xray")) {
         if (intent.type === "tour") {
           window.setTimeout(() => launchTour(false), 180);
-          return {
-            closeOverlay: true,
-            reply: "Starting your interactive guided tour now.",
-          };
+          return { closeOverlay: true, reply: "Starting your interactive guided tour now." };
         }
         if (intent.type === "autopilot") {
           window.setTimeout(() => launchTour(true), 180);
-          return {
-            closeOverlay: true,
-            reply: "Launching Presentation Auto-Pilot showcase.",
-          };
+          return { closeOverlay: true, reply: "Launching Presentation Auto-Pilot showcase." };
         }
         if (intent.type === "xray") {
           window.setTimeout(() => launchXRay(), 180);
-          return {
-            closeOverlay: true,
-            reply: "X-Ray Inspector activated. Click any element on screen to inspect it.",
-          };
-        }
-        if (intent.type === "route") {
-          navigate(intent.route);
-          return {
-            closeOverlay: true,
-            reply: `Opening ${intent.label} for you.`,
-          };
-        }
-        if (intent.type === "navigate") {
-          navigateToTab(location.pathname, intent.tab, intent.event);
-          return {
-            closeOverlay: true,
-            reply: `Opening ${intent.label}.`,
-          };
-        }
-        if (intent.type === "prefill_request") {
-          const result = await runAgenticPrefill(intent.rawText);
-          return {
-            closeOverlay: true,
-            reply: result.reply.replace(/\*\*/g, ""),
-          };
+          return { closeOverlay: true, reply: "X-Ray Inspector activated. Click any element on screen to inspect it." };
         }
       }
 
-      // Otherwise ask the Phase 6 AI Campus Assistant backend
+      // Call the Autonomous Campus Agent backend
       const guestToken = localStorage.getItem("guestToken");
+      const endpoint = autoExecute ? "/chatbot/agent-execute" : "/chatbot/query";
       const response = await api.post(
-        "/chatbot/query",
+        endpoint,
         { message: phrase, language },
         {
           timeout: 25000,
@@ -909,13 +994,34 @@ const ChatbotInner = () => {
         }
       );
       const data = response?.data || {};
+
+      if (data.requiresConfirmation && data.pendingPlan) {
+        setPendingConfirmation(data.pendingPlan);
+      }
+      if (data.executed || data.uiEffect || data.sync) {
+        applyAgentEffects(data);
+      }
+
       const answer =
         typeof data.response === "string" && data.response.trim()
           ? data.response.trim()
           : "I couldn't find an answer for that right now.";
-      return { closeOverlay: false, reply: answer.replace(/\*\*/g, "") };
+
+      return {
+        closeOverlay: Boolean(data.uiEffect?.uiMode),
+        steps: Array.isArray(data.steps) ? data.steps : [],
+        reply: answer.replace(/\*\*/g, ""),
+      };
     },
-    [language, location.pathname, launchTour, launchXRay, navigate, navigateToTab, runAgenticPrefill]
+    [
+      applyAgentEffects,
+      autoExecute,
+      language,
+      location.pathname,
+      launchTour,
+      launchXRay,
+      pendingConfirmation,
+    ]
   );
 
   const handleToggleMic = () => {
@@ -1216,6 +1322,23 @@ const ChatbotInner = () => {
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
+                    onClick={() => setAutoExecute((a) => !a)}
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold transition-colors cursor-pointer ${
+                      autoExecute
+                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/35"
+                        : "bg-white/10 text-white/70 hover:bg-white/20"
+                    }`}
+                    title={
+                      autoExecute
+                        ? "Auto-Execute ON: FlowBot performs actions hands-free"
+                        : "Auto-Execute OFF: FlowBot only drafts forms for review"
+                    }
+                  >
+                    <Zap size={10} />
+                    {autoExecute ? "Auto" : "Draft"}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setLanguage((l) => (l === "hi" ? "en" : "hi"))}
                     className={`px-2 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
                       language === "hi"
@@ -1346,6 +1469,48 @@ const ChatbotInner = () => {
                         >
                           {renderFormattedText(msg.text)}
                         </div>
+
+                        {/* AUTONOMOUS AGENT ACTION EXECUTION TRACE */}
+                        {Array.isArray(msg.steps) && msg.steps.length > 0 && (
+                          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-3 py-2 space-y-1">
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
+                              <Zap size={11} />
+                              {msg.executed ? "Executed Hands-Free" : "Agent Action"}
+                            </p>
+                            {msg.steps.map((step, idx) => (
+                              <p
+                                key={idx}
+                                className="text-[11px] text-[var(--text-secondary)] flex items-start gap-1.5"
+                              >
+                                <CheckCircle2
+                                  size={12}
+                                  className="text-emerald-500 shrink-0 mt-0.5"
+                                />
+                                <span>{step}</span>
+                              </p>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* CONFIRM-FIRST BUTTONS FOR DESTRUCTIVE ACTIONS */}
+                        {msg.requiresConfirmation && msg.pendingPlan && pendingConfirmation && (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleConfirmPendingAction(msg.pendingPlan)}
+                              className="px-3 py-1.5 rounded-lg bg-[#F36621] hover:bg-[#DC5414] text-white text-xs font-bold transition-colors cursor-pointer"
+                            >
+                              Yes, Confirm
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPendingConfirmation(null)}
+                              className="px-3 py-1.5 rounded-lg bg-[var(--surface-card)] border border-[var(--border-color)] text-[var(--text-secondary)] text-xs font-semibold cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        )}
 
                         {/* SOURCE REFERENCES */}
                         {Array.isArray(msg.sources) && msg.sources.length > 0 && (
