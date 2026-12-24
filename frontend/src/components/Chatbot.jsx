@@ -295,12 +295,14 @@ const ChatbotInner = () => {
   });
 
   const speakInChat = useCallback(
-    (text) => {
+    (text, inlineAudioBase64 = "") => {
       if (!voiceEnabled || !text) return;
       speakWithFlowBotVoice({
         text,
         language,
         voice: "Kore",
+        mode: "instant",
+        inlineAudioBase64,
         onStart: () => setSpeaking(true),
         onLevel: (lvl) => setAudioLevel(lvl),
         onEnd: () => {
@@ -752,9 +754,66 @@ const ChatbotInner = () => {
         }
       }
 
-      // Check instant local UI intents (tour / autopilot / xray)
+      // Sub-50ms Local Fast-Path for instant UI actions (theme, map, display, verify, nav, tour, xray)
       const intent = detectFlowBotIntent(trimmed, location.pathname);
-      if (intent && (intent.type === "tour" || intent.type === "autopilot" || intent.type === "xray")) {
+      if (intent && intent.type !== "prefill_request") {
+        if (intent.type === "theme") {
+          setTheme(intent.theme);
+          const reply = `Switched KIET CampusFlow to **${intent.label}**!`;
+          setMessages((prev) => [
+            ...prev,
+            {
+              text: reply,
+              sender: "bot",
+              steps: [`Applied ${intent.label} instantaneously`],
+              executed: true,
+              sources: [],
+              options: [],
+              actions: [],
+              escalated: false,
+            },
+          ]);
+          speakInChat(reply);
+          return;
+        }
+        if (intent.type === "route") {
+          navigate(intent.route);
+          const reply = `Opening **${intent.label}** right now!`;
+          setMessages((prev) => [
+            ...prev,
+            {
+              text: reply,
+              sender: "bot",
+              steps: [`Navigated to ${intent.label}`],
+              executed: true,
+              sources: [],
+              options: [],
+              actions: [],
+              escalated: false,
+            },
+          ]);
+          speakInChat(reply);
+          return;
+        }
+        if (intent.type === "navigate") {
+          navigateToTab(location.pathname, intent.tab, intent.event);
+          const reply = `Switched you to **${intent.label}**!`;
+          setMessages((prev) => [
+            ...prev,
+            {
+              text: reply,
+              sender: "bot",
+              steps: [`Opened ${intent.label}`],
+              executed: true,
+              sources: [],
+              options: [],
+              actions: [],
+              escalated: false,
+            },
+          ]);
+          speakInChat(reply);
+          return;
+        }
         if (intent.type === "tour") {
           setMessages((prev) => [
             ...prev,
@@ -767,7 +826,7 @@ const ChatbotInner = () => {
               escalated: false,
             },
           ]);
-          window.setTimeout(() => launchTour(false), 350);
+          window.setTimeout(() => launchTour(false), 260);
           return;
         }
         if (intent.type === "autopilot") {
@@ -782,7 +841,7 @@ const ChatbotInner = () => {
               escalated: false,
             },
           ]);
-          window.setTimeout(() => launchTour(true), 350);
+          window.setTimeout(() => launchTour(true), 260);
           return;
         }
         if (intent.type === "xray") {
@@ -797,7 +856,7 @@ const ChatbotInner = () => {
               escalated: false,
             },
           ]);
-          window.setTimeout(() => launchXRay(), 350);
+          window.setTimeout(() => launchXRay(), 260);
           return;
         }
       }
@@ -938,6 +997,8 @@ const ChatbotInner = () => {
       location.pathname,
       launchTour,
       launchXRay,
+      navigate,
+      navigateToTab,
       pendingConfirmation,
       runAgenticPrefill,
       speakInChat,
@@ -945,16 +1006,19 @@ const ChatbotInner = () => {
     ]
   );
 
-  // Voice Companion autonomous command executor
+  // Voice Companion autonomous command executor (with <50ms local fast-path + inline audio)
   const handleVoiceCommand = useCallback(
-    async (phrase) => {
+    async (phrase, opts = {}) => {
+      const includeAudio = Boolean(opts.includeAudio);
+      const voice = opts.voice || "Kore";
+
       // Voice confirmation of a pending destructive action
       if (pendingConfirmation && /^(yes|confirm|proceed|do it|ok|haan|ha)/i.test(phrase)) {
         const plan = pendingConfirmation;
         setPendingConfirmation(null);
         const res = await api.post(
           "/chatbot/agent-execute",
-          { confirmed: true, pendingPlan: plan, language },
+          { confirmed: true, pendingPlan: plan, language, includeAudio, voice },
           { timeout: 25000 }
         );
         const data = res?.data || {};
@@ -962,32 +1026,58 @@ const ChatbotInner = () => {
         return {
           closeOverlay: false,
           steps: data.steps || [],
+          audioBase64: data.audioBase64 || "",
           reply: (data.response || "Done!").replace(/\*\*/g, ""),
         };
       }
 
+      // Sub-50ms Local Fast-Path for instant UI actions (zero backend wait!)
       const intent = detectFlowBotIntent(phrase, location.pathname);
-      if (intent && (intent.type === "tour" || intent.type === "autopilot" || intent.type === "xray")) {
+      if (intent && intent.type !== "prefill_request") {
+        if (intent.type === "theme") {
+          setTheme(intent.theme);
+          return {
+            closeOverlay: false,
+            steps: [`Switched theme to ${intent.label}`],
+            reply: `Switched KIET CampusFlow to ${intent.label}.`,
+          };
+        }
+        if (intent.type === "route") {
+          navigate(intent.route);
+          return {
+            closeOverlay: true,
+            steps: [`Opened ${intent.label}`],
+            reply: `Opening ${intent.label} for you.`,
+          };
+        }
+        if (intent.type === "navigate") {
+          navigateToTab(location.pathname, intent.tab, intent.event);
+          return {
+            closeOverlay: true,
+            steps: [`Switched to ${intent.label}`],
+            reply: `Opening ${intent.label}.`,
+          };
+        }
         if (intent.type === "tour") {
-          window.setTimeout(() => launchTour(false), 180);
+          window.setTimeout(() => launchTour(false), 160);
           return { closeOverlay: true, reply: "Starting your interactive guided tour now." };
         }
         if (intent.type === "autopilot") {
-          window.setTimeout(() => launchTour(true), 180);
+          window.setTimeout(() => launchTour(true), 160);
           return { closeOverlay: true, reply: "Launching Presentation Auto-Pilot showcase." };
         }
         if (intent.type === "xray") {
-          window.setTimeout(() => launchXRay(), 180);
+          window.setTimeout(() => launchXRay(), 160);
           return { closeOverlay: true, reply: "X-Ray Inspector activated. Click any element on screen to inspect it." };
         }
       }
 
-      // Call the Autonomous Campus Agent backend
+      // Call the Autonomous Campus Agent backend (with optional inline HD audio)
       const guestToken = localStorage.getItem("guestToken");
       const endpoint = autoExecute ? "/chatbot/agent-execute" : "/chatbot/query";
       const response = await api.post(
         endpoint,
-        { message: phrase, language },
+        { message: phrase, language, includeAudio, voice },
         {
           timeout: 25000,
           ...(guestToken ? { headers: { "x-guest-token": guestToken } } : {}),
@@ -1010,6 +1100,7 @@ const ChatbotInner = () => {
       return {
         closeOverlay: Boolean(data.uiEffect?.uiMode),
         steps: Array.isArray(data.steps) ? data.steps : [],
+        audioBase64: data.audioBase64 || "",
         reply: answer.replace(/\*\*/g, ""),
       };
     },
@@ -1020,6 +1111,8 @@ const ChatbotInner = () => {
       location.pathname,
       launchTour,
       launchXRay,
+      navigate,
+      navigateToTab,
       pendingConfirmation,
     ]
   );

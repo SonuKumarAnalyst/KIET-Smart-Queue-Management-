@@ -32,6 +32,14 @@ export function detectFlowBotIntent(rawText, pathname = "/") {
     return { type: "xray" };
   }
 
+  // 3a. Instant Theme Switch (< 50ms local fast-path)
+  if (/\b(dark mode|dark theme|switch to dark|enable dark)\b/.test(lower)) {
+    return { type: "theme", theme: "dark", label: "Dark Mode" };
+  }
+  if (/\b(light mode|light theme|switch to light|enable light)\b/.test(lower)) {
+    return { type: "theme", theme: "light", label: "Light Mode" };
+  }
+
   // 3b. Voice QR Verification ("verify CF-2026-900001")
   const verifyMatch = text.match(/\b(CF-[A-Z0-9-]+)\b/i);
   if (verifyMatch && /\b(verify|slip|certificate|qr|check|authenticate)\b/.test(lower)) {

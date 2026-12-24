@@ -18,7 +18,15 @@ import { EASE_STANDARD } from "../../lib/motion";
 import {
   speakWithFlowBotVoice,
   stopFlowBotSpeech,
+  playFlowBotChime,
 } from "../../lib/flowbotAudio";
+
+const PROCESS_STAGES = [
+  "Understood your command",
+  "Planning & routing campus action",
+  "Executing & syncing CampusFlow",
+  "Done!",
+];
 
 const VOICE_SUGGESTIONS = [
   "Which office is least crowded right now?",
@@ -69,8 +77,10 @@ export default function FlowBotVoiceOverlay({
   const [speaking, setSpeaking] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0);
   const [handsFree, setHandsFree] = useState(true);
+  const [voiceMode, setVoiceMode] = useState("instant"); // "instant" (0ms neural) | "hd" (Gemini 3.8 inline)
   const [selectedVoice, setSelectedVoice] = useState("Kore");
   const [usedGeminiVoice, setUsedGeminiVoice] = useState(false);
+  const [processStage, setProcessStage] = useState(-1);
   const [transcript, setTranscript] = useState("");
   const [actionSteps, setActionSteps] = useState([]);
   const [reply, setReply] = useState(
@@ -112,7 +122,7 @@ export default function FlowBotVoiceOverlay({
   }, [stopMic]);
 
   const speakReply = useCallback(
-    async (text, shouldAutoListenAfter = true) => {
+    async (text, shouldAutoListenAfter = true, inlineAudioBase64 = "") => {
       if (!voiceEnabled || !text) {
         if (shouldAutoListenAfter && handsFreeRef.current && activeRef.current && speechSupported) {
           window.setTimeout(() => startMicRef.current?.(), 350);
@@ -124,6 +134,8 @@ export default function FlowBotVoiceOverlay({
         text,
         language,
         voice: selectedVoice,
+        mode: voiceMode,
+        inlineAudioBase64,
         onStart: () => setSpeaking(true),
         onLevel: (lvl) => setAudioLevel(lvl),
         onEnd: () => {
@@ -144,10 +156,10 @@ export default function FlowBotVoiceOverlay({
           if (activeRef.current && handsFreeRef.current) {
             startMicRef.current?.();
           }
-        }, 420);
+        }, 380);
       }
     },
-    [voiceEnabled, language, selectedVoice, speechSupported]
+    [voiceEnabled, language, selectedVoice, voiceMode, speechSupported]
   );
 
   const executePhrase = useCallback(
@@ -158,23 +170,39 @@ export default function FlowBotVoiceOverlay({
       // Barge-in / Stop command
       if (/^(stop|quiet|be quiet|shut up|pause|chup)$/i.test(cleaned)) {
         stopAll();
+        setProcessStage(-1);
         setReply("Okay, paused! Tap the mic whenever you want to continue.");
         return;
       }
 
       stopAll();
+      playFlowBotChime("ack");
       setTranscript(cleaned);
       setActionSteps([]);
       setProcessing(true);
+      setProcessStage(0);
+
+      // Smooth animated process flow progression while backend runs
+      const t1 = window.setTimeout(() => setProcessStage(1), 220);
+      const t2 = window.setTimeout(() => setProcessStage(2), 900);
+
       try {
-        const result = await onCommand?.(cleaned);
+        const result = await onCommand?.(cleaned, {
+          includeAudio: voiceMode === "hd",
+          voice: selectedVoice,
+        });
+        window.clearTimeout(t1);
+        window.clearTimeout(t2);
+        setProcessStage(3);
+        playFlowBotChime("success");
+
         if (Array.isArray(result?.steps) && result.steps.length > 0) {
           setActionSteps(result.steps);
         }
         if (result?.closeOverlay) {
           onClose?.();
           if (result.reply) {
-            speakReply(result.reply, false);
+            speakReply(result.reply, false, result.audioBase64 || "");
           }
           return;
         }
@@ -183,8 +211,11 @@ export default function FlowBotVoiceOverlay({
           "Done! Let me know what you'd like to do next on KIET CampusFlow.";
         setReply(replyText);
         setProcessing(false);
-        await speakReply(replyText, true);
+        await speakReply(replyText, true, result?.audioBase64 || "");
       } catch {
+        window.clearTimeout(t1);
+        window.clearTimeout(t2);
+        setProcessStage(-1);
         const errText =
           "I couldn't reach the assistant right now, but you can still ask me to open Campus Map, Live Display, or a Guided Tour!";
         setReply(errText);
@@ -194,7 +225,7 @@ export default function FlowBotVoiceOverlay({
         setProcessing(false);
       }
     },
-    [onCommand, onClose, processing, speakReply, stopAll]
+    [onCommand, onClose, processing, selectedVoice, speakReply, stopAll, voiceMode]
   );
 
   const startMic = useCallback(() => {
@@ -302,18 +333,37 @@ export default function FlowBotVoiceOverlay({
               </div>
 
               <div className="flex items-center gap-1.5">
-                <select
-                  value={selectedVoice}
-                  onChange={(e) => setSelectedVoice(e.target.value)}
-                  aria-label="Select FlowBot AI voice"
-                  className="text-[11px] font-semibold px-2 py-1 rounded-lg bg-[var(--surface-card)] border border-[var(--border-color)] text-[var(--text-primary)] cursor-pointer"
+                <button
+                  type="button"
+                  onClick={() => setVoiceMode((m) => (m === "instant" ? "hd" : "instant"))}
+                  title={
+                    voiceMode === "instant"
+                      ? "Instant Voice (0ms latency). Click to switch to HD Gemini Studio Voice."
+                      : "HD Gemini 3.8 Voice (inline). Click to switch to Instant 0ms Voice."
+                  }
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                    voiceMode === "instant"
+                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35"
+                      : "bg-[#F36621]/15 text-[#F36621] border border-[#F36621]/40"
+                  }`}
                 >
-                  {VOICE_PROFILES.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.label}
-                    </option>
-                  ))}
-                </select>
+                  <Zap size={11} />
+                  {voiceMode === "instant" ? "Instant" : "HD Voice"}
+                </button>
+                {voiceMode === "hd" && (
+                  <select
+                    value={selectedVoice}
+                    onChange={(e) => setSelectedVoice(e.target.value)}
+                    aria-label="Select FlowBot AI voice"
+                    className="text-[11px] font-semibold px-2 py-1 rounded-lg bg-[var(--surface-card)] border border-[var(--border-color)] text-[var(--text-primary)] cursor-pointer"
+                  >
+                    {VOICE_PROFILES.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 {onToggleLanguage && (
                   <button
                     type="button"
@@ -428,6 +478,45 @@ export default function FlowBotVoiceOverlay({
                 <p className="mt-1.5 text-xs italic text-[var(--text-secondary)]">
                   &ldquo;{transcript}&rdquo;
                 </p>
+              )}
+
+              {/* LIVE 4-STAGE PROCESS FLOW STEPPER */}
+              {processing && processStage >= 0 && (
+                <div className="mt-2.5 w-full rounded-xl border border-[#F36621]/30 bg-[#02324D]/8 dark:bg-white/6 px-3.5 py-2.5 text-left space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#F36621]">
+                    <span>Live Process Flow</span>
+                    <span>Step {Math.min(processStage + 1, 4)} / 4</span>
+                  </div>
+                  <div className="space-y-1">
+                    {PROCESS_STAGES.slice(0, 3).map((label, idx) => {
+                      const done = idx < processStage;
+                      const current = idx === processStage;
+                      return (
+                        <div
+                          key={label}
+                          className={`flex items-center gap-2 text-[11px] transition-opacity ${
+                            done
+                              ? "text-emerald-600 dark:text-emerald-400 font-semibold"
+                              : current
+                                ? "text-[var(--text-primary)] font-semibold"
+                                : "text-[var(--text-tertiary)] opacity-60"
+                          }`}
+                        >
+                          <span
+                            className={`w-2 h-2 rounded-full shrink-0 ${
+                              done
+                                ? "bg-emerald-500"
+                                : current
+                                  ? "bg-[#F36621] animate-ping"
+                                  : "bg-[var(--border-strong)]"
+                            }`}
+                          />
+                          <span>{label}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               )}
 
               <div className="mt-2.5 w-full rounded-2xl bg-[var(--surface-card)] border border-[var(--border-color)] px-4 py-3 text-sm text-[var(--text-primary)] leading-relaxed">

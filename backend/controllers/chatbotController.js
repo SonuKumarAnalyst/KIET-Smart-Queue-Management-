@@ -580,6 +580,8 @@ export const agentExecuteFlowBot = async (req, res) => {
   try {
     const cleanMessage = sanitizeText(req.body?.message || "", 600);
     const language = req.body?.language === "hi" ? "hi" : "en";
+    const includeAudio = Boolean(req.body?.includeAudio);
+    const voice = typeof req.body?.voice === "string" ? req.body.voice : "Kore";
     const confirmed = Boolean(req.body?.confirmed);
     const pendingPlan =
       req.body?.pendingPlan && typeof req.body.pendingPlan === "object"
@@ -598,6 +600,19 @@ export const agentExecuteFlowBot = async (req, res) => {
       });
     }
 
+    const attachOptionalAudio = async (payload) => {
+      if (!includeAudio || !payload?.response) return payload;
+      const audio = await synthesizeFlowBotSpeech({
+        text: payload.response,
+        language,
+        voice,
+      });
+      if (audio?.audioBase64) {
+        return { ...payload, audioBase64: audio.audioBase64, audioMimeType: audio.mimeType };
+      }
+      return payload;
+    };
+
     // If user confirmed a pending destructive action (e.g. cancel_queue), execute directly
     if (confirmed && pendingPlan) {
       const confirmedResult = await executePlannedAgentAction({
@@ -607,7 +622,7 @@ export const agentExecuteFlowBot = async (req, res) => {
         language,
       });
       if (confirmedResult?.handled) {
-        return res.json(confirmedResult);
+        return res.json(await attachOptionalAudio(confirmedResult));
       }
     }
 
@@ -629,7 +644,7 @@ export const agentExecuteFlowBot = async (req, res) => {
         language,
       });
       if (execResult?.handled) {
-        return res.json(execResult);
+        return res.json(await attachOptionalAudio(execResult));
       }
     }
 
@@ -642,16 +657,20 @@ export const agentExecuteFlowBot = async (req, res) => {
         language,
       });
       if (geminiResult) {
-        return res.json({ ...geminiResult, handled: false, executed: false });
+        return res.json(
+          await attachOptionalAudio({ ...geminiResult, handled: false, executed: false })
+        );
       }
     }
 
-    return res.json({
-      ...buildOfflineFallback(cleanMessage, context),
-      escalated: false,
-      handled: false,
-      executed: false,
-    });
+    return res.json(
+      await attachOptionalAudio({
+        ...buildOfflineFallback(cleanMessage, context),
+        escalated: false,
+        handled: false,
+        executed: false,
+      })
+    );
   } catch (error) {
     console.error("FlowBot Agent Execute Error:", error.message);
     return res.status(500).json({ message: "Unable to execute FlowBot command right now" });
